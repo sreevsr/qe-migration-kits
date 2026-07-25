@@ -1,0 +1,5 @@
+---
+name: migrate-cucumber-playwright
+description: Translate one Cucumber+Java+Selenium unit (the abstraction layer, or one step-definition class) to playwright-bdd + TypeScript, preserving the extractor's pinned oracles. Use when translating a BDD migration pack.
+---
+

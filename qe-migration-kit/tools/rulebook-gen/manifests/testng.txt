@@ -1,0 +1,14 @@
+# TestNG kit — ordered rule ids for the "## Rules (the translation contract)" body.
+# One id per line; order is the emit order. '#' lines and blanks are ignored.
+# Shared rules (also in bdd.txt) are emitted from their `testng` variant in rules/rules.md.
+structure
+locators
+waits
+actions
+assertions
+data-providers
+api-setup
+secrets
+tls
+traceability
+do-not

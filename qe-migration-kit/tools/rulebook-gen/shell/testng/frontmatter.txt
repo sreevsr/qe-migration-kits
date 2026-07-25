@@ -1,0 +1,5 @@
+---
+name: migrate-selenium-playwright
+description: Translate one Java+Selenium+TestNG unit (page objects or a test class) to Playwright+TypeScript, preserving the extractor's pinned oracles. Use when translating a migration pack.
+---
+

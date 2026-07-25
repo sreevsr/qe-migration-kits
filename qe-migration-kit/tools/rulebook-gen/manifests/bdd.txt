@@ -1,0 +1,21 @@
+# BDD kit — ordered rule ids. STAGE 1: this manifest exists and resolves against the pool, but
+# its emitted output is NOT yet gated against the committed BDD rulebooks (that reconciliation is
+# a later stage). Order mirrors the CURRENT committed BDD rulebook so the eventual diff is minimal.
+# Shared rules (also in testng.txt) are emitted from their `bdd` variant in rules/rules.md.
+step-binding
+import-gwt
+di-fixtures
+hooks
+structure
+locators
+waits
+actions
+assertions
+params
+dead-methods
+test-data
+api-setup
+secrets
+traceability
+tls
+do-not

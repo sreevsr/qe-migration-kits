@@ -1,0 +1,9 @@
+
+
+# ============================================================================
+# PART 2 — THE TRANSLATION CONTRACT
+# Everything above is HOW TO DRIVE the pipeline. Everything below is HOW TO TRANSLATE a
+# single pack. In Claude Code these are two files (CLAUDE.md + a skill); this editor gets
+# one instruction file, so both are here. Both apply.
+# ============================================================================
+
