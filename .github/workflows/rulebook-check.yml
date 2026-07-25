@@ -1,0 +1,23 @@
+name: rulebook-check
+
+# Backstop for the local pre-commit hook: fail if any generated agent rulebook is out of sync
+# with its source in qe-migration-kit/tools/rulebook-gen/ (hand-edit drift, or a source change
+# that was never regenerated).
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Rulebooks match their source
+        run: |
+          node qe-migration-kit/tools/rulebook-gen/gen.mjs check testng
+          node qe-migration-kit/tools/rulebook-gen/gen.mjs check bdd

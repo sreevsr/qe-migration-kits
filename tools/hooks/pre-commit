@@ -1,0 +1,23 @@
+#!/bin/sh
+# Pre-commit guard — the agent rulebooks are GENERATED from qe-migration-kit/tools/rulebook-gen/.
+# Block the commit if any generated rulebook no longer matches its source (a hand-edit, or a
+# source change that was not regenerated). POSIX sh; runs on Windows through Git Bash.
+#
+# Wired via committed config, not .git/hooks. Install once per clone:
+#   git config core.hooksPath tools/hooks
+
+# Resolve paths from the repo root regardless of where the commit was invoked.
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+GEN="qe-migration-kit/tools/rulebook-gen/gen.mjs"
+
+rc=0
+node "$GEN" check testng || rc=1
+node "$GEN" check bdd || rc=1
+
+if [ "$rc" -ne 0 ]; then
+  echo ""
+  echo "Rulebook drift: a generated rulebook doesn't match the source. Run gen.mjs generate <kit> and"
+  echo "commit the result, or revert the hand-edit."
+  exit 1
+fi

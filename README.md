@@ -55,11 +55,38 @@ hard-stops, and the honest limitations are in each kit's README.
 
 After installing anything, open a fresh terminal so the PATH change is picked up.
 
+## The agent rulebooks are GENERATED — do not hand-edit them
+
+Each kit's agent rulebook trio — `agent/.claude/skills/*/SKILL.md`, `agent/.github/copilot-instructions.md`,
+and `agent/.cursor/rules` — is **generated** from a single tagged source in
+`qe-migration-kit/tools/rulebook-gen/`. Editing a rulebook directly will be reverted the next time
+anyone regenerates, and is blocked by the guard below.
+
+To change the rules: edit `tools/rulebook-gen/rules/rules.md` (shared rule pool, with `testng`/`bdd`
+variants) and/or `tools/rulebook-gen/manifests/<kit>.txt`, then regenerate:
+
+```
+node qe-migration-kit/tools/rulebook-gen/gen.mjs generate testng
+node qe-migration-kit/tools/rulebook-gen/gen.mjs generate bdd
+```
+
+Editing a kit's `agent/CLAUDE.md` **also** requires regenerating that kit — the copilot/cursor
+rulebooks embed `CLAUDE.md` verbatim. Verify sync at any time with `gen.mjs check testng` / `check bdd`.
+
+**Enforcement.** A local pre-commit hook and a CI job (`.github/workflows/rulebook-check.yml`) both
+run those two `check` commands and fail on any drift. Install the hook once per clone/machine:
+
+```
+git config core.hooksPath tools/hooks
+```
+
 ## Repository layout
 
 ```
 qe-migration-kits/
 ├── README.md              ← you are here
-├── qe-migration-kit/      ← TestNG kit — shared engine + init.mjs live here
+├── .github/workflows/     ← CI: rulebook-check (generated rulebooks stay in sync with source)
+├── tools/hooks/           ← pre-commit guard (wire with: git config core.hooksPath tools/hooks)
+├── qe-migration-kit/      ← TestNG kit — shared engine + init.mjs + rulebook-gen live here
 └── qe-bdd-migration-kit/  ← BDD kit — borrows the engine; needs the sibling above
 ```
