@@ -32,23 +32,36 @@ that is a finding for the human, not something to "fix" by editing the feature.
   `screenshot: 'only-on-failure'` in `playwright.config.ts`. Only genuine setup/teardown survives.
 - **Page objects:** one TS class per Java page object, same class/method names.
   `constructor(private page: Page) {}`; UI methods `async`. No `PageFactory`.
-- **Locators:** `By.id("x")`→`page.locator("#x")`; `By.cssSelector`→`page.locator(css)`;
-  `By.xpath`→`page.locator("xpath=...")`; custom wrappers → resolve to the raw selector.
-- **Waits — DELETE, don't port:** remove `WebDriverWait`, `wait.until`, `Thread.sleep`, retry loops.
-  Playwright auto-waits. Keep `await expect(...).toBeVisible()` only where it was a real assertion.
+- **Locators:** `By.id("x")`→`page.locator("#x")`; `By.name("x")`→`page.locator("[name='x']")`; `By.cssSelector`→`page.locator(css)`;
+  `By.xpath`→`page.locator("xpath=...")`; custom locator wrappers → resolve to the raw selector.
+- **Waits — DELETE, don't port:** remove `WebDriverWait`, `wait.until`, `Thread.sleep`, and
+  retry/stale-element loops. Playwright auto-waits. Keep an `await expect(...).toBeVisible()` only
+  where it was an actual assertion. `waitForUrlContains("/x")`→`await expect(page).toHaveURL(/x/)` (only if it was asserting).
 - **Actions:** `click()`→`click()`; `sendKeys`/`clear()+sendKeys`→`fill()`; `getText()`→`innerText()`;
   `driver.get`/`navigate().to`→`page.goto(url)`; `Select.selectByVisibleText`→`selectOption({label})`.
-- **Assertions — preserve every oracle in the pack:** `Assert.assertTrue(x.contains(y))` →
-  `expect(x).toContain(y)`; `Assert.assertEquals(actual, expected)` → `expect(actual).toBe(expected)`;
-  `Assert.assertEquals(list, exp)` → `toEqual`. Note TestNG order is `(actual, expected[, message])`
-  — the message is the LAST arg, not the expected value.
-  **MUST-PIN oracles are non-negotiable** — every one must appear or the gate BLOCKs.
-  **Computed oracles must be re-derived in TS** (never freeze a computation to a literal).
-  Preserve exact characters (curly quotes etc.) — the live app may match on them.
+- **Assertions — preserve every oracle in the pack:** `assertEquals(a,"t")`→`expect(a).toBe("t")`
+  or `toHaveText`; `assertTrue(x.contains(y))`→`expect(x).toContain(y)`/`toContainText`;
+  `assertEquals(list,exp)`→`toEqual`; `assertTrue(cond)`→`expect(cond).toBeTruthy()`. **MUST-PIN oracles are non-negotiable** — every one must
+  appear or the gate BLOCKs. **Computed oracles must be re-derived in TS** (build the expected value
+  the same way; never freeze a computation to a literal). Preserve exact characters (e.g. curly
+  quotes `“ ”`) — the live app may match on them.
 - **Params are feature data:** a step's params come from the `.feature` (step text, an Examples row,
   or a DataTable). That is why an oracle compared against one is a MUST-PIN. Keep the comparison.
 - **DEAD methods:** if the pack lists methods under "DEAD methods — DO NOT translate", skip them.
   The source block is the whole class; only the methods in the step table are live.
+- **Test data files:** copy the source's data files (CSV/JSON/Excel/text) into a `test-data/`
+  folder at the project root — alongside `features/` and `steps/`, never nested inside them —
+  read by a path relative to the project root.
+- **API-driven setup → Playwright request context:** RestAssured calls → `request.post(url, {form,
+  headers})` via `APIRequestContext`; Jackson (de)serialize → plain JS/JSON; cookie injection →
+  `context.addCookies(...)` before `page.goto`; keep distinct request contexts if the Java used
+  distinct cookie jars. Keep the API calls as setup in a fixture or a `Before` hook from
+  `createBdd`, mirroring the Cucumber `@Before` that ran them (never inline them into a step).
+- **Secrets & config:** credentials, tokens, and base URLs come from `process.env.X` — NEVER
+  write a secret into a committed file (`config.ts`, a step file, or `playwright.config.ts`). Add
+  each key (no value) to `.env.example` (committed; `.env` holds the real values and is gitignored).
+  A hard-coded fallback is allowed only for genuinely public values (e.g. a demo login's public
+  username) — never a real credential.
 - **Traceability — REQUIRED, exact format:** tag every step definition
   `// @source: <StepClass>.<method>` immediately above the `Given/When/Then` call. It must equal the
   oracle `id`. The gate matches `[\w.]+` — colons or spaces break it and the step reports as
