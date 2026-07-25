@@ -73,12 +73,18 @@ node qe-migration-kit/tools/rulebook-gen/gen.mjs generate bdd
 Editing a kit's `agent/CLAUDE.md` **also** requires regenerating that kit — the copilot/cursor
 rulebooks embed `CLAUDE.md` verbatim. Verify sync at any time with `gen.mjs check testng` / `check bdd`.
 
-**Enforcement.** A local pre-commit hook and a CI job (`.github/workflows/rulebook-check.yml`) both
-run those two `check` commands and fail on any drift. Install the hook once per clone/machine:
+### Enforcement (contributors only)
+
+If you edit the rules and commit them, two guards keep the generated rulebooks in sync with the
+source. A local pre-commit hook and a CI job (`.github/workflows/rulebook-check.yml`) both run the
+two `check` commands and fail on any drift. Install the hook once per clone:
 
 ```
 git config core.hooksPath tools/hooks
 ```
+
+Just running migrations from a download? You don't need any of this — the rulebooks in the repo are
+already generated and correct; the guards are only for people changing the rules.
 
 ## Repository layout
 
