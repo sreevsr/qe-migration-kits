@@ -32,7 +32,7 @@ node tools/orchestrator/orchestrate.mjs prepare --kit <KIT> --suite <SUITE> --ou
   it literally couldn't execute \u2014 exit 10 = "couldn't run", distinct from "N failed").
 
 ### 2. Translate the abstraction layer ONCE (agent)
-Read `<WORK>/migration-packs/00_page_objects.md` + `contracts/helper_contract.md`. Create the
+Read `<WORK>/migration-packs/00_page_objects.md` + the translation rules (the `migrate-selenium-playwright` skill; source `tools/rulebook-gen/rules/rules.md`). Create the
 Playwright page objects, keeping class/method names. Do NOT write specs yet. (Token cost: once.)
 
 ### 3. Translate each test pack (agent, one at a time)

@@ -195,7 +195,7 @@ function main() {
       + `> depend on, and the gate re-verifies those on every batch. Use this only to look something up.\n`
     : `# Migration Pack 00 — Abstraction Layer + Fixtures (migrate ONCE, first)\n\n`
       + `Translate these to Playwright + TypeScript page objects, and build \`fixtures.ts\` from the DI plan\n`
-      + `below. Follow contracts/helper_contract_bdd.md. Keep class/method names so the step defs line up.\n`);
+      + `below. Follow your translation rules (the migrate-cucumber-playwright skill). Keep class/method names so the step defs line up.\n`);
 
   if (fixtures) {
     po += `\n## DI → Playwright fixtures (build \`fixtures.ts\` from this)\n\n`
@@ -238,7 +238,7 @@ function main() {
             + `**ADD the step definitions below to that file. Do NOT rewrite it and do NOT touch the\n`
             + `existing ones** — the gate re-verifies them and earlier features depend on them.\n\n`
           : `Translate this ONE step-definition class to a playwright-bdd step file\n`
-            + `(\`${stepFile}\`), following contracts/helper_contract_bdd.md and using the fixtures +\n`
+            + `(\`${stepFile}\`), following your translation rules (the migrate-cucumber-playwright skill) and using the fixtures +\n`
             + `page objects from pack 00.\n\n`)
       + `The .feature files are ALREADY COPIED across verbatim — do not rewrite them. Your step\n`
       + `definitions must keep matching their step text.\n\n`

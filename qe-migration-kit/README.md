@@ -162,7 +162,7 @@ node <KIT>\tools\orchestrator\orchestrate.mjs prepare  --suite <SUITE> --out <WO
 #   --no-setup                          skip self-provisioning
 
 # translate (your agent): <WORK>\migration-packs\00_page_objects.md once, then each
-#   test pack, following contracts\helper_contract.md, into <PW>\tests and page objects.
+#   test pack, following the migrate-selenium-playwright skill (rule source: tools\rulebook-gen\rules\rules.md), into <PW>\tests and page objects.
 
 # status: what's translated vs pending
 node <KIT>\tools\orchestrator\orchestrate.mjs status   --out <WORK> --generated <PW>\tests

@@ -45,6 +45,7 @@ that is a finding for the human, not something to "fix" by editing the feature.
   appear or the gate BLOCKs. **Computed oracles must be re-derived in TS** (build the expected value
   the same way; never freeze a computation to a literal). Preserve exact characters (e.g. curly
   quotes `“ ”`) — the live app may match on them.
+  TestNG `assertEquals(actual, expected[, message])` — the message is the LAST arg, don't mistake it for the expected value.
 - **Params are feature data:** a step's params come from the `.feature` (step text, an Examples row,
   or a DataTable). That is why an oracle compared against one is a MUST-PIN. Keep the comparison.
 - **DEAD methods:** if the pack lists methods under "DEAD methods — DO NOT translate", skip them.

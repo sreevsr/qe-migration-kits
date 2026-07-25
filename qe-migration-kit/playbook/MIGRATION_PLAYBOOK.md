@@ -42,9 +42,9 @@ node tools/prepare/prepare_migration.mjs --records records.json --repo <suite> -
 Output: `migration-packs/` with `INDEX.md`, `00_page_objects.md`, and one pack per test class.
 
 ## Step 3 — translate the abstraction layer ONCE (agent, tokens)
-Hand the agent `migration-packs/00_page_objects.md` and `contracts/helper_contract.md`. Instruct:
+Hand the agent `migration-packs/00_page_objects.md` and the translation rules (the `migrate-selenium-playwright` skill; source `tools/rulebook-gen/rules/rules.md`). Instruct:
 > "Translate these Java page objects to Playwright + TypeScript page objects, following the
-> helper contract. Keep the same class and method names. Output one .ts file per class."
+> translation rules. Keep the same class and method names. Output one .ts file per class."
 This is one-time. Everything else reuses these.
 
 ## Step 4 — translate one test pack at a time (agent, tokens)

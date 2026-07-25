@@ -83,7 +83,7 @@ steps: ["steps/**/*.ts", "fixtures.ts"] })`. `init` writes exactly this; write i
 the no-package.json flow above.
 
 **3. Abstraction layer + fixtures, ONCE (you)** — read `<WORK>/migration-packs/00_page_objects.md`
-and `<KIT>/contracts/helper_contract_bdd.md`. Produce `pages/*.ts` and `fixtures.ts` from the DI
+and your translation rules (the `migrate-cucumber-playwright` skill / Part 2 below). Produce `pages/*.ts` and `fixtures.ts` from the DI
 plan in that pack. Keep class/method names.
 
 **4. One step-class pack at a time (you), gate after each** — follow `INDEX.md` order. The gate is

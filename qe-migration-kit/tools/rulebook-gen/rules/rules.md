@@ -75,6 +75,7 @@ idiom (it clears first). `getText()` maps to `innerText()`. Navigation (`driver.
   appear or the gate BLOCKs. **Computed oracles must be re-derived in TS** (build the expected value
   the same way; never freeze a computation to a literal). Preserve exact characters (e.g. curly
   quotes `“ ”`) — the live app may match on them.
+  TestNG `assertEquals(actual, expected[, message])` — the message is the LAST arg, don't mistake it for the expected value.
 <!-- rationale:
 Contract §5. Map assertions by intent; every MUST-PIN oracle must appear or the gate BLOCKs.
 A `computed` oracle (`"Search results: " + searchFor`, `subtotal.add(tax)`) MUST be re-derived
@@ -82,11 +83,9 @@ in TS the same way — a frozen numeric/string literal in place of the computati
 literal" the gate rejects. Exact characters (curly quotes) are preserved because the live app may
 match on them; normalising them changes what the assertion tests. The bare `assertTrue(cond)` →
 `expect(cond).toBeTruthy()` case is included — the BDD rulebook historically dropped it; unifying
-to this ONE shared body closes that drift. NOTE: the BDD rulebook previously carried a BDD-only
-line — "TestNG order is `(actual, expected[, message])`, message is the LAST arg" — that is a
-useful trap-warning; it is NOT in this shared body because the shared body must equal the TestNG
-text byte-for-byte, and TestNG never carried it. Re-add it to BOTH kits (a separate change that
-touches TestNG output) if it should be kept.
+to this ONE shared body closes that drift. The `assertEquals(actual, expected[, message])`
+arg-order trap-note now lives in the SHARED BODY above — it applies to BOTH kits (the message is
+the LAST arg, not the expected value). It was formerly parked here as a BDD-only note.
 -->
 
 <!-- rule: data-providers -->
@@ -144,7 +143,7 @@ mirroring the Java `@BeforeMethod` that ran them; base URL and credentials come 
 - **Secrets & config:** credentials, tokens, and base URLs come from `process.env.X` — NEVER
   write a secret into a committed file (`config.ts`, a spec, or `playwright.config.ts`). Add each
   key (no value) to `.env.example`; a hard-coded fallback is allowed only for genuinely public
-  values (e.g. a demo login). Full rule: contract §10.
+  values (e.g. a demo login).
 <!-- variant: bdd -->
 - **Secrets & config:** credentials, tokens, and base URLs come from `process.env.X` — NEVER
   write a secret into a committed file (`config.ts`, a step file, or `playwright.config.ts`). Add

@@ -281,6 +281,7 @@ not to re-derive what to test.
   appear or the gate BLOCKs. **Computed oracles must be re-derived in TS** (build the expected value
   the same way; never freeze a computation to a literal). Preserve exact characters (e.g. curly
   quotes `“ ”`) — the live app may match on them.
+  TestNG `assertEquals(actual, expected[, message])` — the message is the LAST arg, don't mistake it for the expected value.
 - **Data providers → parameterized tests:** `@Test(dataProvider=...)` with N rows → a loop that
   emits one `test()` per row, each with its own `page` (do not share one session across rows). Test data files → a `test-data/` folder at the project root (not inside `tests/`), read relative to root.
 - **API-driven setup → Playwright request context:** RestAssured calls → `request.post(url,{form,
@@ -290,7 +291,7 @@ not to re-derive what to test.
 - **Secrets & config:** credentials, tokens, and base URLs come from `process.env.X` — NEVER
   write a secret into a committed file (`config.ts`, a spec, or `playwright.config.ts`). Add each
   key (no value) to `.env.example`; a hard-coded fallback is allowed only for genuinely public
-  values (e.g. a demo login). Full rule: contract §10.
+  values (e.g. a demo login).
 - **TLS (conditional, reported):** add `ignoreHTTPSErrors: true` to a request context ONLY if the
   source relaxed cert validation (RestAssured default, `relaxedHTTPSValidation()`, trust-all SSL) —
   this mirrors source behavior. Report it as a deliberate fidelity choice. If the source verified
