@@ -17,8 +17,22 @@ node "$GEN" check bdd || rc=1
 
 # The manuals are checked mechanically too: a flag or exit code that a manual names but no tool
 # emits is the exact defect shape this project keeps shipping — correct code, wrong documentation.
-python3 qe-migration-kit/tools/check_dropins.py || rc=1
-python3 qe-migration-kit/tools/check_manual_flags.py || rc=1
+# Find a python that actually RUNS. `command -v python3` is not enough on Windows: the Microsoft
+# Store ships an App Execution Alias at WindowsApps/python3 that resolves as a file but, when
+# executed without a Store install, prints "Python was not found" and exits non-zero. Testing
+# resolution would silently block every commit on such a machine. So execute a trivial program.
+PY=""
+for c in python3 python; do
+  if command -v "$c" >/dev/null 2>&1 && "$c" -c "import sys" >/dev/null 2>&1; then PY="$c"; break; fi
+done
+if [ -n "$PY" ]; then
+  "$PY" qe-migration-kit/tools/check_dropins.py || rc=1
+  "$PY" qe-migration-kit/tools/check_manual_flags.py || rc=1
+else
+  # Skip loudly rather than block: CI runs these same two checks on every push, so a machine with
+  # no working python loses a local warning, not the guard.
+  echo "WARNING: no working python on PATH - drop-in and manual checks SKIPPED (CI still runs them)."
+fi
 
 if [ "$rc" -ne 0 ]; then
   echo ""

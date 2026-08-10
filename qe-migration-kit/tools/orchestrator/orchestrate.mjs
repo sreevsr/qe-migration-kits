@@ -433,6 +433,25 @@ function status() {
 
 function report() {
   const rep = loadReport();
+  // REFUSE to render a report for a directory that is not a work dir. Before this guard, pointing
+  // --out at the migration PROJECT root (the common mistake: `work/` lives INSIDE it) produced a
+  // complete, confident report of zeros AND overwrote migration-run-report.md at that path — which
+  // is exactly where a real earlier report sits. A wrong path must cost a message, not a deliverable.
+  const evidence = ["records.json", "oracles.json", "verdicts.json", "migration-run-report.json"]
+    .filter(f => fs.existsSync(path.join(OUT, f)));
+  if (!evidence.length) {
+    console.error(`\n\u26d4 NOT A WORK DIR: ${OUT}`);
+    console.error(`   None of records.json / oracles.json / verdicts.json / migration-run-report.json is here,`);
+    console.error(`   so there is nothing to report on and a report of zeros would be misleading.`);
+    if (fs.existsSync(path.join(OUT, "work"))) {
+      console.error(`\n   This looks like the migration PROJECT root \u2014 the work dir is inside it:`);
+      console.error(`     --out "${path.join(OUT, "work")}"`);
+    }
+    console.error(`\n   Simplest: cd into the migration project and run the command with NO flags \u2014`);
+    console.error(`   migration.json supplies the paths, and a typed path silently overrides it.`);
+    process.exit(2);
+  }
+
   const rd = (p, d) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return d; } };
   const records  = rd(path.join(OUT, "records.json"), []);
   const verdicts = rd(path.join(OUT, "verdicts.json"), null);
