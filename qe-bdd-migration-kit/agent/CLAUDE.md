@@ -183,9 +183,33 @@ source was one suite; the migration is one suite. Features accumulate; they are 
 `00_page_objects.md` + `fixtures.ts` are migrated ONCE, on batch 1; later batches say
 "ALREADY MIGRATED — do NOT re-translate" and mean it.
 
-**HARD-STOP 4 — batch checkpoint (exit 50, batched runs only).** A green batch with more remaining
-stops for a human. NOT a failure. Report what was migrated and ask. Only chain with
-`--auto-continue` if they said so.
+**HARD-STOP 4 — batch checkpoint (exit 50, batched runs only).** A batch finished green and more
+remain. Report what was migrated and STOP. This is now MECHANICAL, not a matter of remembering:
+`prepare` refuses the next batch with **exit 52** until a human approval exists on disk.
+
+**You must not run `approve`.** It is the human's consent, and it is the one command in this kit
+reserved for them. Show the batch's gate verdicts and Playwright result, name the command, and wait:
+```
+node <KIT>/tools/orchestrator/orchestrate_bdd.mjs approve --batch <next> --next 1          # this batch only
+node <KIT>/tools/orchestrator/orchestrate_bdd.mjs approve --batch <next> --next 10         # e.g. one day's work
+node <KIT>/tools/orchestrator/orchestrate_bdd.mjs approve --batch <next> --all-remaining   # blanket; recorded against every batch
+```
+A `--next K` grant is consumed one batch at a time and then the run stops again by itself. Which
+grant admitted each batch is stamped into the ledger and named in the run report, so the hand-off
+shows exactly which batches a human looked at and which ran under a blanket. `--auto-continue` no
+longer bypasses anything and is retained only so older commands do not break.
+
+**RESUMING IN A NEW SESSION (a multi-day engagement).** A large suite is migrated over several days,
+and each day starts a FRESH session with no memory of the last one. The human's instruction is
+word-for-word the same as day one ("run it in batches of N"), so inferring `--batch 1` again is an
+easy and catastrophic mistake — it re-slices packs and invites re-translation of work already gated
+green. **Never infer the batch number from the conversation. Read it from the ledger.**
+```
+node <KIT>/tools/orchestrator/orchestrate_bdd.mjs status --out <WORK>          # prints RESUME HERE: prepare --batch K --batch-size S
+```
+`status` is the FIRST thing to run in any session where a ledger already exists. `prepare` now
+refuses a batch the ledger does not expect (**exit 51**) before doing any work, so a wrong guess
+costs a message rather than a day's output — but do not rely on the refusal instead of `status`.
 
 **The ledger.** `migration-ledger.json` in `<WORK>` is the cross-batch record: which features and
 which step-def METHODS went in which batch, prepared and validated timestamps, gate + playwright per

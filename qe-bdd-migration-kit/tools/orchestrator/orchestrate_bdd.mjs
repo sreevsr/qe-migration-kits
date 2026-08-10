@@ -15,12 +15,14 @@
  * sequencing is duplicated.
  *
  * Exit codes: 0 ok · 2 usage/bad --suite · 11 prereq missing · 12 classpath failed ·
- *   15 UNBOUND/AMBIGUOUS steps · 20 gate BLOCK · 30 bddgen/tsc · 40 playwright.
+ *   15 UNBOUND/AMBIGUOUS steps · 20 gate BLOCK · 30 bddgen/tsc · 40 playwright ·
+ *   50 batch checkpoint · 51 out-of-order batch · 52 batch approval required.
  */
 import { execSync, spawnSync } from "child_process";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import { pathToFileURL } from "url";
 
 const argv = process.argv.slice(2);
 const cmd = argv[0];
@@ -63,6 +65,20 @@ const SUITE = opt("--suite") || CFG.suite || "";
 const OUT = path.resolve(opt("--out") || CFG.out || ".");
 const PW = opt("--pw") || CFG.pw || "";
 const REPORT = path.join(OUT, "migration-run-report.json");
+
+// Batch admission lives in the TestNG kit alongside the other SHARED components (extractor, gate,
+// init) — ONE implementation, two orchestrators. The two agent manuals drifted apart precisely
+// because the same rule existed twice, and this rule is far more load-bearing than a doc line.
+// Imported DYNAMICALLY, not with a static relative path, because TESTNG_KIT is resolved at runtime
+// from --testng-kit / migration.json: the kits are siblings by default but need not be. Same reason
+// the extractor jar and the gate are located through TESTNG_KIT rather than hardcoded.
+const ADMISSION_MJS = path.join(TESTNG_KIT, "tools", "orchestrator", "batch-admission.mjs");
+if (!fs.existsSync(ADMISSION_MJS)) {
+  console.error(`\n\u26d4 HARD-STOP (11): shared batch-admission module not found at\n   ${ADMISSION_MJS}\n   The BDD kit borrows the TestNG kit's shared components. Check --testng-kit / migration.json.`);
+  process.exit(11);
+}
+const { admitBatch, grantApproval, stampLedgerApproval, readApproval, describeApproval, ledgerState, covers } =
+  await import(pathToFileURL(ADMISSION_MJS).href);
 
 const F = {
   features: () => path.join(OUT, "features.json"),
@@ -160,6 +176,15 @@ function prepare() {
   // A new prepare supersedes any earlier stop (e.g. a resolved exit-15 on unbound steps). If this
   // run stops again, stopGate re-sets it.
   { const rep = loadReport(); delete rep.stopped; saveReport(rep); }
+  // BATCH ADMISSION — first thing, before any expensive work. Refuses an out-of-order batch (the
+  // new-session hazard) and an unapproved one (the drift hazard). A full-suite run is unaffected.
+  const BATCH_NO = parseInt(opt("--batch", ""), 10);
+  const BATCHING = !!(opt("--batch-size", "") || opt("--batch", "") || opt("--only-features", "") || opt("--only-features-file", ""));
+  const ADMIT = admitBatch({
+    out: OUT, requested: Number.isFinite(BATCH_NO) ? BATCH_NO : null, batching: BATCHING,
+    force: has("--force-batch"), stop: stopGate, orchestrator: "node <BDD_KIT>/tools/orchestrator/orchestrate_bdd.mjs",
+  });
+
   const T = (...p) => path.join(KIT, "tools", ...p);
   const cp = path.join(SUITE, "cp.txt");
   const jar = path.join(TESTNG_KIT, "tools", "extractor", "target", "qe-extractor.jar");
@@ -228,6 +253,10 @@ function prepare() {
   const ledgerArg = batchArgs.trim() ? ` --ledger "${path.join(OUT, "migration-ledger.json")}"` : "";
   run("slice", `node "${T("prepare", "prepare_bdd.mjs")}" --records "${F.records()}" --bound "${F.bound()}" --fixtures "${F.fixtures()}" --repo "${SUITE}" --out "${F.packs()}"${PW ? ` --pw "${PW}"` : ""}${batchArgs.trim() ? " " + batchArgs.trim() : ""}${ledgerArg}`);
 
+  // Record WHO admitted this batch and under which grant, so the run report can show which batches
+  // ran per-batch and which ran under a blanket approval. That distinction is the audit trail.
+  if (!DRY && Number.isFinite(BATCH_NO)) stampLedgerApproval(OUT, BATCH_NO, ADMIT);
+
   console.log("\n\u2139  Baseline health assumed valid/green (established at intake by the suite owner). Proceeding \u2014 migrating scenario INTENT, which is intact regardless of Selenium-runtime flakiness.");
   console.log(`\nPrepared. HARD-STOP 1: confirm the source suite is valid/representative, then the agent translates`);
   console.log(`migration-packs/ (00_page_objects.md first, then one step-class pack at a time), then run 'validate'.`);
@@ -289,14 +318,32 @@ function validate() {
       const done = led.batches.filter(b => b.validated_at).length;
       console.log(`Ledger updated: batch ${cur ? cur.batch : "?"} closed \u2014 ${done} of ${cur && cur.total_batches ? cur.total_batches : done} batch(es) validated.`);
       // HARD-STOP 4 (batch checkpoint) — batched runs ONLY. A full-suite run never reaches this.
+      // The checkpoint is now decided by the HUMAN APPROVAL on disk, not by `--auto-continue`, which
+      // the agent could pass to itself. `--auto-continue` no longer bypasses anything; it only says
+      // "don't stop if I'm already approved", which the approval alone already decides. Kept as a
+      // no-op so old commands and old docs don't break, and warned about when it would have mattered.
       const more = cur && typeof cur.batch === "number" && cur.batch < (cur.total_batches || 1);
-      if (more && !has("--auto-continue")) {
-        console.log(`\n\u23f8  BATCH CHECKPOINT \u2014 batch ${cur.batch} of ${cur.total_batches} complete and green.`);
-        console.log(`   Features migrated this batch: ${cur.features.join(", ")}`);
-        console.log(`   Step-def methods this batch: ${cur.methods.length}`);
-        console.log(`   Next: prepare --batch ${cur.batch + 1} --batch-size ${cur.size}   (or --auto-continue to chain unattended)`);
-        console.log(`   This is a CHECKPOINT, not a failure: exit 50 means "batch done, more remain".`);
-        process.exit(50);
+      if (more) {
+        const next = cur.batch + 1;
+        const appr = readApproval(OUT);
+        if (covers(appr, next)) {
+          console.log(`\n\u25b6  Batch ${cur.batch} of ${cur.total_batches} green. Batch ${next} is already approved (${describeApproval(appr)}).`);
+          console.log(`   Continue: prepare --batch ${next} --batch-size ${cur.size}`);
+        } else {
+          console.log(`\n\u23f8  BATCH CHECKPOINT \u2014 batch ${cur.batch} of ${cur.total_batches} complete and green.`);
+          console.log(`   Features migrated this batch: ${cur.features.join(", ")}`);
+          console.log(`   Step-def methods this batch: ${cur.methods.length}`);
+          console.log(`   Gate: PASS ${g.pass} / NEEDS-HUMAN ${g.needsHuman} / BLOCK ${g.block} \u00b7 must-pin ${g.mpFound}/${g.mpTotal} \u00b7 playwright ${p.passed} passed`);
+          console.log(``);
+          console.log(`   THE AGENT STOPS HERE. Batch ${next} will be REFUSED (exit 52) until a human runs:`);
+          console.log(`     approve --batch ${next} --next 1            (this batch only)`);
+          console.log(`     approve --batch ${next} --next 10           (a day's worth)`);
+          console.log(`     approve --batch ${next} --all-remaining     (blanket, recorded in the report)`);
+          if (has("--auto-continue"))
+            console.log(`\n   NOTE: --auto-continue no longer skips this. Approval is a human action recorded on\n         disk, not a flag the run can grant itself.`);
+          console.log(`\n   This is a CHECKPOINT, not a failure: exit 50 means "batch done, more remain".`);
+          process.exit(50);
+        }
       }
     } catch (e) { console.log(`(could not update ledger: ${e.message})`); }
   }
@@ -314,7 +361,7 @@ function status() {
       for (const b of led.batches) {
         const v = b.validated_at
           ? `validated ${b.validated_at.slice(0, 16).replace("T", " ")} \u00b7 gate PASS ${b.gate?.pass ?? "?"}/BLOCK ${b.gate?.block ?? "?"} \u00b7 pw ${b.playwright?.passed ?? "?"} passed`
-          : `prepared ${b.prepared_at.slice(0, 16).replace("T", " ")} \u00b7 NOT YET VALIDATED`;
+          : `prepared ${(b.prepared_at || "?").slice(0, 16).replace("T", " ")} \u00b7 NOT YET VALIDATED`;
         console.log(`  [${b.validated_at ? "x" : " "}] batch ${b.batch}${b.total_batches > 1 ? ` of ${b.total_batches}` : ""} \u2014 ${b.features.length} feature(s), ${b.methods.length} step-def method(s)  ${v}`);
         console.log(`        ${b.features.join(", ")}`);
       }
@@ -327,6 +374,11 @@ function status() {
         if (next <= last.total_batches)
           console.log(`\nRESUME HERE: prepare --batch ${next} --batch-size ${last.size}${last.validated_at ? "" : "   (batch " + last.batch + " was prepared but never validated)"}`);
         else console.log(`\nAll ${last.total_batches} batch(es) validated. Nothing to resume.`);
+        // The resume point above is now ENFORCED, not advisory — prepare refuses anything else.
+        const appr = readApproval(OUT);
+        console.log(`Approval on file: ${describeApproval(appr)}`);
+        if (next <= last.total_batches && next > 1 && !covers(appr, next))
+          console.log(`  \u21b3 batch ${next} is NOT approved. A human must run:  approve --batch ${next} --next 1`);
       }
       console.log("");
     } catch (e) { console.log(`(could not read ledger: ${e.message})`); }
@@ -530,8 +582,19 @@ function report() {
   console.log(`(written ${mdPath})`);
 }
 
+// A SEPARATE command, deliberately. If approval were a flag on prepare, granting it would be a side
+// effect of the agent running the normal sequence — which is exactly the property we are removing.
+function approve() {
+  const st = ledgerState(OUT);
+  const batch = parseInt(opt("--batch", ""), 10) || (st.expected || 0);
+  const count = has("--all-remaining") ? null : (parseInt(opt("--next", "1"), 10) || 1);
+  if (st.expected && batch !== st.expected)
+    console.log(`\n\u26a0  Note: the ledger expects batch ${st.expected} next; you are approving from ${batch}.`);
+  grantApproval({ out: OUT, from: batch, count, note: opt("--note", null), stop: stopGate });
+}
+
 function usage() {
-  console.log(`usage: node orchestrate_bdd.mjs <prepare|validate|status|report|setup> [options]
+  console.log(`usage: node orchestrate_bdd.mjs <prepare|validate|approve|status|report|setup> [options]
 
   --kit <dir>          this BDD kit (default: .)
   --testng-kit <dir>   the TestNG kit, for the SHARED extractor + gate (default: ../qe-migration-kit)
@@ -541,6 +604,15 @@ function usage() {
   --generated <dir>    what the gate scores (defaults to --pw)
   --no-setup           skip self-provisioning
   --dry-run            print the commands without running them
+
+  batching / multi-session:
+  --batch-size <n>     features per batch        --batch <n>   which batch to prepare
+  --force-batch        deliberately re-run a batch the ledger says is already done (recorded)
+
+  approve [--batch <n>] [--next <k> | --all-remaining] [--note "<why>"]
+                       HUMAN action. Admits batch n (and the k-1 after it) past the checkpoint.
+                       Defaults to the ledger's next expected batch and --next 1.
+                       The AGENT must never run this: it is the consent the checkpoint waits for.
 `);
 }
 
@@ -548,6 +620,7 @@ switch (cmd) {
   case "setup": setup(); break;
   case "prepare": prepare(); break;
   case "validate": validate(); break;
+  case "approve": approve(); break;
   case "status": status(); break;
   case "report": report(); break;
   default: usage(); process.exit(cmd ? 2 : 0);

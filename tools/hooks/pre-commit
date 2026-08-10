@@ -15,6 +15,11 @@ rc=0
 node "$GEN" check testng || rc=1
 node "$GEN" check bdd || rc=1
 
+# The manuals are checked mechanically too: a flag or exit code that a manual names but no tool
+# emits is the exact defect shape this project keeps shipping — correct code, wrong documentation.
+python3 qe-migration-kit/tools/check_dropins.py || rc=1
+python3 qe-migration-kit/tools/check_manual_flags.py || rc=1
+
 if [ "$rc" -ne 0 ]; then
   echo ""
   echo "Rulebook drift: a generated rulebook doesn't match the source. Run gen.mjs generate <kit> and"

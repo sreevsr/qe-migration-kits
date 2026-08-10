@@ -12,7 +12,8 @@
  * This driver prepares the work for the agent and validates the agent's output. That split is
  * what keeps it token-free (deterministic) and portable across agents.
  *
- * Exit codes (so an agent runbook can branch): 0 ok · 2 usage/bad --suite · 3 batch drift ·
+ * Exit codes (so an agent runbook can branch): 51 out-of-order batch · 52 batch approval required ·
+ *   0 ok · 2 usage/bad --suite · 3 batch drift ·
  *   10 baseline-not-green · 12 classpath failed · 20 gate BLOCK · 30 tsc failure ·
  *   40 playwright failure · 50 batch checkpoint (NOT a failure: batch done, more remain).
  */
@@ -20,6 +21,8 @@ import { execSync } from "child_process";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+// Shared with the BDD orchestrator — one implementation of the batch stop and the resume point.
+import { admitBatch, grantApproval, stampLedgerApproval, readApproval, describeApproval, ledgerState, covers } from "./batch-admission.mjs";
 import { createRequire } from "module";
 
 const argv = process.argv.slice(2);
@@ -201,6 +204,15 @@ function prepare() {
   const records = path.join(OUT, "records.json");
   const packs = path.join(OUT, "migration-packs");
 
+  // BATCH ADMISSION — before any expensive work. Refuses an out-of-order batch (the new-session
+  // hazard: a fresh chat re-inferring `--batch 1` on day 4) and an unapproved one (the drift hazard).
+  const BATCH_NO = parseInt(opt("--batch", ""), 10);
+  const BATCHING = !!(opt("--batch-size", "") || opt("--batch", "") || opt("--only", "") || opt("--only-file", ""));
+  const ADMIT = admitBatch({
+    out: OUT, requested: Number.isFinite(BATCH_NO) ? BATCH_NO : null, batching: BATCHING,
+    force: has("--force-batch"), stop: stopGate, orchestrator: "node <KIT>/tools/orchestrator/orchestrate.mjs",
+  });
+
   // Check the SUITE up front. A wrong --suite otherwise sails past the classpath step and surfaces
   // as a Java NoSuchFileException about cp.txt inside the extractor — which points at the wrong
   // component entirely. Fail here, where the actual mistake is.
@@ -247,6 +259,7 @@ function prepare() {
   // The ledger belongs in the WORK dir, not the packs dir — validate() and status() read it there.
   const ledgerArg = batchArgs ? ` --ledger "${path.join(OUT, "migration-ledger.json")}"` : "";
   run("slice", `node "${slicer}" --records "${records}" --repo "${SUITE}" --out "${packs}"${batchArgs ? " " + batchArgs : ""}${ledgerArg}`);
+  if (!DRY && Number.isFinite(BATCH_NO)) stampLedgerApproval(OUT, BATCH_NO, ADMIT);
 
   // Baseline is an INTAKE ATTESTATION, not a per-run gate. Source-runtime greenness is a weak
   // signal (aging Selenium is often flaky), and running 100s of tests every prepare is impractical.
@@ -322,13 +335,28 @@ function validate() {
       // HARD-STOP 4 (batch checkpoint). ONLY when batching. A full-suite run (no --batch-size)
       // never reaches this and behaves exactly as it always has.
       const more = cur && typeof cur.batch === "number" && cur.batch < (cur.total_batches || 1);
-      if (more && !has("--auto-continue")) {
-        console.log(`\n\u23f8  BATCH CHECKPOINT \u2014 batch ${cur.batch} of ${cur.total_batches} is complete and green.`);
-        console.log(`   Migrated this batch: ${cur.classes.join(", ")}`);
-        console.log(`   ${(cur.total_batches - cur.batch) * cur.size} class(es) remain across ${cur.total_batches - cur.batch} more batch(es).`);
-        console.log(`   Next: prepare --batch ${cur.batch + 1} --batch-size ${cur.size}   (or --auto-continue to chain batches unattended)`);
-        console.log(`   This is a CHECKPOINT, not a failure: exit 50 means "batch done, more remain".`);
-        process.exit(50);
+      // The stop is decided by the HUMAN APPROVAL on disk, not by `--auto-continue` — which the agent
+      // could pass to itself, so it never was a control. Kept as a no-op for old commands and docs.
+      if (more) {
+        const next = cur.batch + 1;
+        const appr = readApproval(OUT);
+        if (covers(appr, next)) {
+          console.log(`\n\u25b6  Batch ${cur.batch} of ${cur.total_batches} green. Batch ${next} is already approved (${describeApproval(appr)}).`);
+          console.log(`   Continue: prepare --batch ${next} --batch-size ${cur.size}`);
+        } else {
+          console.log(`\n\u23f8  BATCH CHECKPOINT \u2014 batch ${cur.batch} of ${cur.total_batches} is complete and green.`);
+          console.log(`   Migrated this batch: ${cur.classes.join(", ")}`);
+          console.log(`   ${(cur.total_batches - cur.batch) * cur.size} class(es) remain across ${cur.total_batches - cur.batch} more batch(es).`);
+          console.log(``);
+          console.log(`   THE AGENT STOPS HERE. Batch ${next} will be REFUSED (exit 52) until a human runs:`);
+          console.log(`     approve --batch ${next} --next 1            (this batch only)`);
+          console.log(`     approve --batch ${next} --next 10           (a day's worth)`);
+          console.log(`     approve --batch ${next} --all-remaining     (blanket, recorded in the report)`);
+          if (has("--auto-continue"))
+            console.log(`\n   NOTE: --auto-continue no longer skips this. Approval is a human action recorded on\n         disk, not a flag the run can grant itself.`);
+          console.log(`\n   This is a CHECKPOINT, not a failure: exit 50 means "batch done, more remain".`);
+          process.exit(50);
+        }
       }
     } catch (e) { console.log(`(could not update ledger: ${e.message})`); }
   }
@@ -349,7 +377,7 @@ function status() {
       for (const b of led.batches) {
         const v = b.validated_at
           ? `validated ${b.validated_at.slice(0, 16).replace("T", " ")} \u00b7 gate PASS ${b.gate?.pass ?? "?"}/BLOCK ${b.gate?.block ?? "?"} \u00b7 pw ${b.playwright?.passed ?? "?"} passed`
-          : `prepared ${b.prepared_at.slice(0, 16).replace("T", " ")} \u00b7 NOT YET VALIDATED`;
+          : `prepared ${(b.prepared_at || "?").slice(0, 16).replace("T", " ")} \u00b7 NOT YET VALIDATED`;
         console.log(`  [${b.validated_at ? "x" : " "}] batch ${b.batch}${b.total_batches > 1 ? ` of ${b.total_batches}` : ""} (${b.classes.length} class(es))  ${v}`);
         console.log(`        ${b.classes.join(", ")}`);
       }
@@ -362,6 +390,10 @@ function status() {
         if (next <= last.total_batches)
           console.log(`\nRESUME HERE: prepare --batch ${next} --batch-size ${last.size}${last.validated_at ? "" : "   (batch " + last.batch + " was prepared but never validated)"}`);
         else console.log(`\nAll ${last.total_batches} batch(es) validated. Nothing to resume.`);
+        const appr = readApproval(OUT);
+        console.log(`Approval on file: ${describeApproval(appr)}`);
+        if (next <= last.total_batches && next > 1 && !covers(appr, next))
+          console.log(`  \u21b3 batch ${next} is NOT approved. A human must run:  approve --batch ${next} --next 1`);
       }
       console.log("");
     } catch (e) { console.log(`(could not read ledger: ${e.message})`); }
@@ -550,11 +582,22 @@ function report() {
   console.log(`(written ${mdPath})`);
 }
 
-const table = { setup, prepare, validate, status, report };
+// A SEPARATE command by design: if approval were a flag on prepare, granting it would be a side
+// effect of the agent running the normal sequence — the exact property being removed.
+function approve() {
+  const st = ledgerState(OUT);
+  const batch = parseInt(opt("--batch", ""), 10) || (st.expected || 0);
+  const count = has("--all-remaining") ? null : (parseInt(opt("--next", "1"), 10) || 1);
+  if (st.expected && batch !== st.expected)
+    console.log(`\n\u26a0  Note: the ledger expects batch ${st.expected} next; you are approving from ${batch}.`);
+  grantApproval({ out: OUT, from: batch, count, note: opt("--note", null), stop: stopGate });
+}
+
+const table = { setup, prepare, validate, status, report, approve };
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   if (!table[cmd]) {
-    console.log(`usage: node orchestrate.mjs <setup|prepare|validate|status|report> [options]\n`
+    console.log(`usage: node orchestrate.mjs <setup|prepare|validate|approve|status|report> [options]\n`
       + `  setup    --kit <kit>                       (auto-runs inside prepare; --no-setup to skip)\n`
       + `  prepare  --kit <kit> --suite <suite> --out <workdir> [--run-baseline --browser CHROME] [--dry-run]\n`
       + `  validate --kit <kit> --out <workdir> --generated <specs-dir> [--pw <pw-project>] [--dry-run]\n`
@@ -563,6 +606,9 @@ if (isMain) {
       + `    --batch-size 30 --batch 1        migrate the 1st chunk of 30 classes; repeat with --batch 2, 3...\n`
       + `    --only A,B  | --only-file <f>    migrate only these (rest DEFERRED)\n`
       + `    --skip  A,B | --skip-file <f>    exclude with a reason (SKIPPED, auditable)\n`
+      + `    --force-batch                    deliberately re-run a batch the ledger says is done (recorded)\n`
+      + `  approve [--batch <n>] [--next <k> | --all-remaining] [--note "<why>"]\n`
+      + `    HUMAN action — admits batch n past the checkpoint. The AGENT must never run it.\n`
       + `  report   --out <workdir>`);
     process.exit(cmd ? 2 : 0);
   }

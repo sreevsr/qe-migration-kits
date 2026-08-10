@@ -4,7 +4,7 @@ Copilot/Cursor get ONE file, so it must contain BOTH halves. Copying CLAUDE.md o
 silently drops the entire translation contract — which is exactly what happened."""
 import glob, re, sys, os
 bad = 0
-for kit in ["tk/qe-migration-kit", "bddkit/qe-bdd-migration-kit"]:
+for kit in ["qe-migration-kit", "qe-bdd-migration-kit"]:
     claude = open(f"{kit}/agent/CLAUDE.md", encoding="utf-8").read()
     skill = open(glob.glob(f"{kit}/agent/.claude/skills/*/SKILL.md")[0], encoding="utf-8").read()
     skill_body = re.sub(r'^---\n.*?\n---\n', '', skill, flags=re.S)

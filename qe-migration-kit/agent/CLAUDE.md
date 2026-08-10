@@ -134,7 +134,7 @@ tests"* — that is a SCOPE instruction. Do not improvise it: pass it to `prepar
 deterministic tools carry it.
 
 **Batches of N — the normal case.** ONE batch per loop. **Stop at every batch boundary and ask** —
-that is HARD-STOP 4. Do not chain batches on your own initiative.
+that is HARD-STOP 4, and it is enforced by the tool, not by your memory of this line.
 ```
 node <KIT>/tools/orchestrator/orchestrate.mjs prepare --kit <KIT> --suite <SUITE> --out <WORK> \
      --batch-size 30 --batch 1          # then --batch 2, --batch 3, ...
@@ -144,7 +144,19 @@ node <KIT>/tools/orchestrator/orchestrate.mjs validate --kit <KIT> --out <WORK> 
 ```
 - After a green `validate`, the orchestrator EXITS 50 = **BATCH CHECKPOINT**. This is NOT a failure:
   it means "batch K done, more remain". Report the batch, then ask the human whether to continue.
-  Only chain batches without asking if they explicitly said so (then pass `--auto-continue`).
+  You cannot chain on your own: the next `prepare` exits 52 until the HUMAN runs `approve`.
+**RESUMING IN A NEW SESSION (a multi-day engagement).** A large suite is migrated over several days,
+and each day starts a FRESH session with no memory of the last one. The human's instruction is
+word-for-word the same as day one ("run it in batches of N"), so inferring `--batch 1` again is an
+easy and catastrophic mistake — it re-slices packs and invites re-translation of work already gated
+green. **Never infer the batch number from the conversation. Read it from the ledger.**
+```
+node <KIT>/tools/orchestrator/orchestrate.mjs status --out <WORK>          # prints RESUME HERE: prepare --batch K --batch-size S
+```
+`status` is the FIRST thing to run in any session where a ledger already exists. `prepare` now
+refuses a batch the ledger does not expect (**exit 51**) before doing any work, so a wrong guess
+costs a message rather than a day's output — but do not rely on the refusal instead of `status`.
+
 - `migration-ledger.json` in <WORK> is the cross-batch record: which classes, which batch, prepared
   and validated timestamps, gate + playwright per batch, and every skip with its reason. It is the
   hand-off artifact for the whole engagement. Never edit it by hand.
@@ -239,7 +251,20 @@ These fixes are not unreviewed: they surface at HARD-STOP 4 (batch checkpoint) o
 report — reviewed in batch, with evidence, rather than one interruption at a time.
 
 **HARD-STOP 4 — batch checkpoint (exit 50, batched runs only).** A batch finished green and more
-remain. Report what was migrated and ask before starting the next. Not a failure.
+remain. Report what was migrated and STOP. This is now MECHANICAL, not a matter of remembering:
+`prepare` refuses the next batch with **exit 52** until a human approval exists on disk.
+
+**You must not run `approve`.** It is the human's consent, and it is the one command in this kit
+reserved for them. Show the batch's gate verdicts and Playwright result, name the command, and wait:
+```
+node <KIT>/tools/orchestrator/orchestrate.mjs approve --batch <next> --next 1          # this batch only
+node <KIT>/tools/orchestrator/orchestrate.mjs approve --batch <next> --next 10         # e.g. one day's work
+node <KIT>/tools/orchestrator/orchestrate.mjs approve --batch <next> --all-remaining   # blanket; recorded against every batch
+```
+A `--next K` grant is consumed one batch at a time and then the run stops again by itself. Which
+grant admitted each batch is stamped into the ledger and named in the run report, so the hand-off
+shows exactly which batches a human looked at and which ran under a blanket. `--auto-continue` no
+longer bypasses anything and is retained only so older commands do not break.
 
 ## Standing rules
 - Deterministic scripts do the mechanical work for 0 tokens; you translate. Never re-implement in

@@ -21,3 +21,12 @@ jobs:
         run: |
           node qe-migration-kit/tools/rulebook-gen/gen.mjs check testng
           node qe-migration-kit/tools/rulebook-gen/gen.mjs check bdd
+      - name: Drop-ins carry both halves
+        run: python3 qe-migration-kit/tools/check_dropins.py
+      - name: Manuals name only real flags and exit codes
+        run: python3 qe-migration-kit/tools/check_manual_flags.py
+      - name: Orchestrators parse
+        run: |
+          node --check qe-migration-kit/tools/orchestrator/orchestrate.mjs
+          node --check qe-bdd-migration-kit/tools/orchestrator/orchestrate_bdd.mjs
+          node --check qe-migration-kit/tools/orchestrator/batch-admission.mjs
