@@ -528,7 +528,9 @@ function report() {
     }
     L.push(`All other ${passN} test(s): **PASS** — every oracle matched.`);
     if (verdicts.headline && verdicts.headline.unscoreable) L.push(`\n(+ ${verdicts.headline.unscoreable} unscoreable must-pin(s) — generic subject/expected names give the matcher no tokens; reported, not counted. Verify by eye.)`);
-  } else L.push(PEND("verdicts.json not found — run validate to emit it"));
+  } else L.push(PEND(verdicts
+    ? "verdicts.json exists but has no `tests` array — it was written by an older gate, or truncated. Re-run validate."
+    : "verdicts.json not found — run validate to emit it"));
   L.push("\n---\n");
 
   L.push(`## 5. Interaction fixes applied (HARD-STOP 3, rule 2)\n`);

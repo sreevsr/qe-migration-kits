@@ -74,15 +74,25 @@ const REPORT = path.join(OUT, "migration-run-report.json");
 // Imported DYNAMICALLY, not with a static relative path, because TESTNG_KIT is resolved at runtime
 // from --testng-kit / migration.json: the kits are siblings by default but need not be. Same reason
 // the extractor jar and the gate are located through TESTNG_KIT rather than hardcoded.
-const ADMISSION_MJS = path.join(TESTNG_KIT, "tools", "orchestrator", "batch-admission.mjs");
-if (!fs.existsSync(ADMISSION_MJS)) {
-  console.error(`\n\u26d4 HARD-STOP (11): shared batch-admission module not found at\n   ${ADMISSION_MJS}\n   The BDD kit borrows the TestNG kit's shared components. Check --testng-kit / migration.json.`);
+// Resolve the shared modules against the CONFIGURED TestNG kit first, then against this file's own
+// sibling. The orchestrator knows where it lives (SELF_KIT), so a stale or wrong `kit` in a
+// migration.json must not be able to break commands that only read local files — `report` and
+// `status` worked standalone before these modules existed and must keep working.
+const SHARED_ROOTS = [TESTNG_KIT, path.resolve(SELF_KIT, "..", "qe-migration-kit")];
+function sharedModule(file) {
+  for (const root of SHARED_ROOTS) {
+    const p = path.join(root, "tools", "orchestrator", file);
+    if (fs.existsSync(p)) return pathToFileURL(p).href;
+  }
+  console.error(`\n\u26d4 HARD-STOP (11): shared module ${file} not found. Looked in:`);
+  for (const r of SHARED_ROOTS) console.error(`   ${path.join(r, "tools", "orchestrator", file)}`);
+  console.error(`   The BDD kit borrows the TestNG kit's shared components (extractor, gate, these).`);
+  console.error(`   Check --testng-kit, or the "testngKit"/"kit" entries in migration.json.`);
   process.exit(11);
 }
 const { admitBatch, grantApproval, stampLedgerApproval, readApproval, describeApproval, ledgerState, covers } =
-  await import(pathToFileURL(ADMISSION_MJS).href);
-const { runMetrics, timelineLines, cyclesByBatch } =
-  await import(pathToFileURL(path.join(TESTNG_KIT, "tools", "orchestrator", "run-metrics.mjs")).href);
+  await import(sharedModule("batch-admission.mjs"));
+const { runMetrics, timelineLines, cyclesByBatch } = await import(sharedModule("run-metrics.mjs"));
 
 const F = {
   features: () => path.join(OUT, "features.json"),
@@ -526,7 +536,9 @@ function report() {
     }
     L.push(`All other ${passN} step definition(s): **PASS** — every oracle matched.`);
     if (verdicts.headline && verdicts.headline.unscoreable) L.push(`\n(+ ${verdicts.headline.unscoreable} unscoreable must-pin(s) — generic subject/expected names give the matcher no tokens; reported, not counted. Verify by eye.)`);
-  } else L.push(PEND("verdicts.json not found — run validate to emit it"));
+  } else L.push(PEND(verdicts
+    ? "verdicts.json exists but has no `tests` array — it was written by an older gate, or truncated. Re-run validate."
+    : "verdicts.json not found — run validate to emit it"));
   L.push("\n---\n");
 
   L.push(`## 5. Interaction fixes applied (HARD-STOP 3, rule 2)\n`);
