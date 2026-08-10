@@ -25,6 +25,8 @@ import { fileURLToPath } from "url";
 import { pathToFileURL } from "url";
 
 const argv = process.argv.slice(2);
+// Which batch a step belongs to; undefined on a full-suite run. Cycle history groups on it.
+let CURRENT_BATCH;
 const cmd = argv[0];
 const opt = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const has = (k) => argv.includes(k);
@@ -79,6 +81,8 @@ if (!fs.existsSync(ADMISSION_MJS)) {
 }
 const { admitBatch, grantApproval, stampLedgerApproval, readApproval, describeApproval, ledgerState, covers } =
   await import(pathToFileURL(ADMISSION_MJS).href);
+const { runMetrics, timelineLines, cyclesByBatch } =
+  await import(pathToFileURL(path.join(TESTNG_KIT, "tools", "orchestrator", "run-metrics.mjs")).href);
 
 const F = {
   features: () => path.join(OUT, "features.json"),
@@ -96,7 +100,7 @@ function saveReport(r) { fs.mkdirSync(OUT, { recursive: true }); fs.writeFileSyn
 function run(step, command, cwd, envOverride) {
   const rep = loadReport();
   console.log(`\n\u25b6 ${step}\n  $ ${command}`);
-  if (DRY) { rep.steps.push({ step, command, status: "dry-run", when: new Date().toISOString() }); saveReport(rep); return { ok: true, out: "" }; }
+  if (DRY) { rep.steps.push({ step, command, status: "dry-run", when: new Date().toISOString(), batch: CURRENT_BATCH }); saveReport(rep); return { ok: true, out: "" }; }
   const t0 = Date.now();
   // Capture BOTH streams. The Node tools print their summaries to stderr (so that JSON can go to
   // stdout when --out is omitted) — execSync returns stdout ONLY, which silently swallowed every
@@ -107,7 +111,7 @@ function run(step, command, cwd, envOverride) {
   const out = `${r.stdout || ""}${r.stderr || ""}`;
   if (out.trim()) console.log(out.trimEnd());
   const ok = r.status === 0;
-  rep.steps.push({ step, command, status: ok ? "ok" : "FAILED", seconds: ((Date.now() - t0) / 1000).toFixed(1), when: new Date().toISOString() }); saveReport(rep);
+  rep.steps.push({ step, command, status: ok ? "ok" : "FAILED", seconds: ((Date.now() - t0) / 1000).toFixed(1), when: new Date().toISOString(), batch: CURRENT_BATCH }); saveReport(rep);
   return { ok, out };
 }
 
@@ -180,6 +184,18 @@ function prepare() {
   // new-session hazard) and an unapproved one (the drift hazard). A full-suite run is unaffected.
   const BATCH_NO = parseInt(opt("--batch", ""), 10);
   const BATCHING = !!(opt("--batch-size", "") || opt("--batch", "") || opt("--only-features", "") || opt("--only-features-file", ""));
+  CURRENT_BATCH = Number.isFinite(BATCH_NO) ? BATCH_NO : undefined;
+  // A NON-batched prepare on an existing work dir is a NEW run, not a continuation: keeping the old
+  // `started` is what produced the "~1241 min" duration. A BATCHED prepare IS a continuation.
+  if (!BATCHING && !DRY && fs.existsSync(REPORT)) {
+    const prev = loadReport();
+    if (has("--keep-history")) console.log("  \u2139 --keep-history: appending to the existing run record.");
+    else {
+      const archive = path.join(OUT, `migration-run-report.${(prev.started || "prev").replace(/[:.]/g, "-").slice(0, 19)}.json`);
+      try { fs.renameSync(REPORT, archive); console.log(`  \u2139 previous run record archived to ${path.basename(archive)} \u2014 this is a fresh run.`); } catch { /* best effort */ }
+    }
+  }
+
   const ADMIT = admitBatch({
     out: OUT, requested: Number.isFinite(BATCH_NO) ? BATCH_NO : null, batching: BATCHING,
     force: has("--force-batch"), stop: stopGate, orchestrator: "node <BDD_KIT>/tools/orchestrator/orchestrate_bdd.mjs",
@@ -274,6 +290,9 @@ function parsePlaywright(out) {
 }
 
 function validate() {
+  { const led = (() => { try { return JSON.parse(fs.readFileSync(path.join(OUT, "migration-ledger.json"), "utf8")); } catch { return null; } })();
+    const last = led && Array.isArray(led.batches) ? [...led.batches].reverse().find(b => typeof b.batch === "number") : null;
+    CURRENT_BATCH = last ? last.batch : undefined; }
   const gen = opt("--generated", PW);
   if (!gen) stopGate(2, "validate needs --generated <playwright-project> (or --pw)");
   const batchFile = path.join(F.packs(), "batch.json");
@@ -442,15 +461,15 @@ function report() {
   const cleanBinding = (bind.unbound || 0) === 0 && (bind.ambiguous || 0) === 0;
   const outcome = notes.outcome ? esc(notes.outcome) : (gate && gate.block === 0 && pwRun && pwRun.failed === 0 && cleanBinding ? "COMPLETE — all intent preserved" : "INCOMPLETE — see gate/binding/Playwright below");
   const fmt = (iso) => iso ? iso.replace("T", " ").slice(0, 16) + " UTC" : "?";
-  const durMin = (rep.started && rep.finished) ? Math.round((Date.parse(rep.finished) - Date.parse(rep.started)) / 60000) : null;
+  const metrics = runMetrics({ out: OUT, rep, unit: "feature" });
   const suiteName = CFG.suite ? path.basename(CFG.suite) : (SUITE ? path.basename(SUITE) : "(suite)");
 
   const L = [];
   L.push(`# BDD Migration Run Report — ${suiteName} (Cucumber+Selenium/Java → playwright-bdd+TypeScript)\n`);
   L.push(`**Suite:** \`${suiteName}\``);
   L.push(`**Type:** ${notes.type ? esc(notes.type) : "bdd"}`);
-  L.push(`**Date:** ${fmt(rep.started)}${rep.finished ? " – " + fmt(rep.finished).slice(11) : ""}`);
-  if (durMin != null) L.push(`**Duration:** ~${durMin} min (agent wall-clock)`);
+  L.push(`**Date:** ${fmt(metrics.first || rep.started)}${(metrics.last || rep.finished) ? " – " + fmt(metrics.last || rep.finished) : ""}`);
+  timelineLines(metrics).forEach(l => L.push(l));
   L.push(`**Outcome:** ${outcome}`);
   L.push(`**Binding:** ${bind.bound ?? "?"} bound · ${bind.unbound ?? "?"} unbound · ${bind.ambiguous ?? "?"} ambiguous · ${bind.unused_definitions ?? "?"} dead glue`);
   if (gate) { L.push(`**Must-pin recovery:** **${gate.mpFound}/${gate.mpTotal}**`); L.push(`**Gate:** ${gate.pass} PASS · ${gate.needsHuman} NEEDS-HUMAN · ${gate.block} BLOCK`); }
@@ -522,17 +541,30 @@ function report() {
 
   L.push(`## 6. Cycle history\n`);
   const vSteps = (rep.steps || []).filter(s => s.step.startsWith("gate") || ["bddgen", "tsc", "playwright"].includes(s.step));
-  const cyc = []; let cur = {};
-  for (const s of vSteps) { const key = s.step.startsWith("gate") ? "gate" : s.step; cur[key] = s; if (s.step === "playwright") { cyc.push(cur); cur = {}; } }
-  if (Object.keys(cur).length) cyc.push(cur);
-  if (cyc.length) {
-    L.push(`| Cycle | gate | bddgen | tsc | playwright | Outcome |`); L.push(`|---|---|---|---|---|---|`);
-    cyc.forEach((c, i) => {
-      const cell = (s) => s ? `${s.status === "ok" ? "✅" : "❌"} ${s.seconds || "?"}s` : "—";
-      const pwOut = c.playwright && c.playwright.passed !== undefined ? (c.playwright.failed ? `${c.playwright.failed} failing` : `${c.playwright.passed}/${c.playwright.passed} passing`) : "";
-      const reason = esc((notes.cycleReasons && notes.cycleReasons[i]) || "");
-      L.push(`| ${i + 1} | ${cell(c.gate)} | ${cell(c.bddgen)} | ${cell(c.tsc)} | ${cell(c.playwright)} | ${[pwOut, reason].filter(Boolean).join(" — ") || "—"} |`);
-    });
+  // Grouped BY BATCH — a "cycle" is a RETRY WITHIN a batch. Concatenating batches (the old
+  // behaviour) made a 22-feature/8-batch run read as 8 fix loops when every batch passed first time.
+  const norm = { ...rep, steps: (rep.steps || []).map(s => (s.step.startsWith("gate") ? { ...s, step: "gate" } : s)) };
+  const groups = cyclesByBatch(norm);
+  const totalCycles = [...groups.values()].reduce((a, g) => a + g.length, 0);
+  const cell = (s) => s ? `${s.status === "ok" ? "✅" : "❌"} ${s.seconds || "?"}s` : "—";
+  const outOf = (c) => c.playwright && c.playwright.passed !== undefined ? (c.playwright.failed ? `${c.playwright.failed} failing` : `${c.playwright.passed}/${c.playwright.passed} passing`) : "";
+  if (totalCycles) {
+    if (groups.size > 1) {
+      const retried = [...groups.values()].filter(g => g.length > 1).length;
+      L.push(`${groups.size} batch(es); ${retried} needed more than one cycle. A single cycle means the batch passed first time.\n`);
+      L.push(`| Batch | Cycles | gate | bddgen | tsc | playwright | Outcome |`); L.push(`|---|---|---|---|---|---|---|`);
+      let n = 0;
+      for (const [key, g] of groups) g.forEach((c, i) => {
+        const reason = esc((notes.cycleReasons && notes.cycleReasons[n++]) || "");
+        L.push(`| ${key} | ${i + 1}/${g.length} | ${cell(c.gate)} | ${cell(c.bddgen)} | ${cell(c.tsc)} | ${cell(c.playwright)} | ${[outOf(c), reason].filter(Boolean).join(" — ") || "—"} |`);
+      });
+    } else {
+      L.push(`| Cycle | gate | bddgen | tsc | playwright | Outcome |`); L.push(`|---|---|---|---|---|---|`);
+      [...groups.values()][0].forEach((c, i) => {
+        const reason = esc((notes.cycleReasons && notes.cycleReasons[i]) || "");
+        L.push(`| ${i + 1} | ${cell(c.gate)} | ${cell(c.bddgen)} | ${cell(c.tsc)} | ${cell(c.playwright)} | ${[outOf(c), reason].filter(Boolean).join(" — ") || "—"} |`);
+      });
+    }
   } else L.push(`(single cycle — no fix-loop recorded)`);
   L.push("\n---\n");
 
@@ -550,7 +582,7 @@ function report() {
   L.push(`| Step | Status | Time |`); L.push(`|---|---|---|`);
   let toolSec = 0;
   for (const s of rep.steps || []) { toolSec += parseFloat(s.seconds) || 0; L.push(`| ${s.step} | ${s.status} | ${s.seconds ? s.seconds + " s" : "—"} |`); }
-  if (durMin != null) L.push(`\n**Why these don't sum to ~${durMin} min.** The times above are *deterministic tool* time (~${(toolSec / 60).toFixed(1)} min). The rest is **agent** work between steps — reading packs, writing step files, diagnosing failures — which the orchestrator can't meter.`);
+  if (metrics.span) L.push(`\n**Why these don't sum to the ${metrics.span} calendar span.** The times above are *deterministic tool* time (~${(toolSec / 60).toFixed(1)} min). The rest is **agent** work between steps — reading packs, writing step files, diagnosing failures — plus any time the machine sat idle between sessions. Neither is metered here.`);
   L.push("\n---\n");
 
   L.push(`## 10. Translation cost\n`);

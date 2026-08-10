@@ -22,10 +22,14 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 // Shared with the BDD orchestrator — one implementation of the batch stop and the resume point.
+import { runMetrics, timelineLines, cyclesByBatch } from "./run-metrics.mjs";
 import { admitBatch, grantApproval, stampLedgerApproval, readApproval, describeApproval, ledgerState, covers } from "./batch-admission.mjs";
 import { createRequire } from "module";
 
 const argv = process.argv.slice(2);
+// Which batch a step belongs to. Set by prepare/validate; undefined on a full-suite run. Without
+// this, cycle history concatenates every batch's validate into one bogus 67-cycle "fix loop".
+let CURRENT_BATCH;
 const cmd = argv[0];
 const opt = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const has = (k) => argv.includes(k);
@@ -77,18 +81,18 @@ function saveReport(r) { fs.mkdirSync(OUT, { recursive: true }); fs.writeFileSyn
 function run(step, command, cwd, envOverride) {
   const rep = loadReport();
   console.log(`\n\u25b6 ${step}\n  $ ${command}`);
-  if (DRY) { rep.steps.push({ step, command, status: "dry-run", when: new Date().toISOString() }); saveReport(rep); return { ok: true, out: "" }; }
+  if (DRY) { rep.steps.push({ step, command, status: "dry-run", when: new Date().toISOString(), batch: CURRENT_BATCH }); saveReport(rep); return { ok: true, out: "" }; }
   const t0 = Date.now();
   try {
     const out = execSync(command, { cwd: cwd || process.cwd(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: envOverride ? { ...process.env, ...envOverride } : process.env });
     process.stdout.write(out);
-    rep.steps.push({ step, command, status: "ok", seconds: ((Date.now() - t0) / 1000).toFixed(1), when: new Date().toISOString() });
+    rep.steps.push({ step, command, status: "ok", seconds: ((Date.now() - t0) / 1000).toFixed(1), when: new Date().toISOString(), batch: CURRENT_BATCH });
     saveReport(rep);
     return { ok: true, out };
   } catch (e) {
     const out = (e.stdout || "") + (e.stderr || "");
     process.stdout.write(out);
-    rep.steps.push({ step, command, status: "FAILED", seconds: ((Date.now() - t0) / 1000).toFixed(1), when: new Date().toISOString() });
+    rep.steps.push({ step, command, status: "FAILED", seconds: ((Date.now() - t0) / 1000).toFixed(1), when: new Date().toISOString(), batch: CURRENT_BATCH });
     saveReport(rep);
     return { ok: false, out };
   }
@@ -208,6 +212,19 @@ function prepare() {
   // hazard: a fresh chat re-inferring `--batch 1` on day 4) and an unapproved one (the drift hazard).
   const BATCH_NO = parseInt(opt("--batch", ""), 10);
   const BATCHING = !!(opt("--batch-size", "") || opt("--batch", "") || opt("--only", "") || opt("--only-file", ""));
+  CURRENT_BATCH = Number.isFinite(BATCH_NO) ? BATCH_NO : undefined;
+  // A NON-batched prepare on an existing work dir is a NEW run, not a continuation: keeping the old
+  // `started` is what produced the "~1241 min" duration. A BATCHED prepare is a continuation and
+  // must keep the history, or every batch would look like a fresh single-batch migration.
+  if (!BATCHING && !DRY && fs.existsSync(REPORT)) {
+    const prev = loadReport();
+    if (has("--keep-history")) console.log("  \u2139 --keep-history: appending to the existing run record.");
+    else {
+      const archive = path.join(OUT, `migration-run-report.${(prev.started || "prev").replace(/[:.]/g, "-").slice(0, 19)}.json`);
+      try { fs.renameSync(REPORT, archive); console.log(`  \u2139 previous run record archived to ${path.basename(archive)} \u2014 this is a fresh run.`); } catch { /* best effort */ }
+    }
+  }
+
   const ADMIT = admitBatch({
     out: OUT, requested: Number.isFinite(BATCH_NO) ? BATCH_NO : null, batching: BATCHING,
     force: has("--force-batch"), stop: stopGate, orchestrator: "node <KIT>/tools/orchestrator/orchestrate.mjs",
@@ -292,6 +309,9 @@ function prepare() {
 }
 
 function validate() {
+  { const led = (() => { try { return JSON.parse(fs.readFileSync(path.join(OUT, "migration-ledger.json"), "utf8")); } catch { return null; } })();
+    const last = led && Array.isArray(led.batches) ? [...led.batches].reverse().find(b => typeof b.batch === "number") : null;
+    CURRENT_BATCH = last ? last.batch : undefined; }
   if (!GENERATED) stopGate(2, "validate needs --generated <generated-specs-dir>");
   const batchFile = path.join(OUT, "migration-packs", "batch.json");
   const scopeArg = fs.existsSync(batchFile) ? ` --scope "${batchFile}"` : "";
@@ -447,15 +467,15 @@ function report() {
   const pwRun = rep.playwright || null;
   const outcome = notes.outcome ? esc(notes.outcome) : (gate && gate.block === 0 && pwRun && pwRun.failed === 0 ? "COMPLETE — all intent preserved" : "INCOMPLETE — see gate/Playwright below");
   const fmt = (iso) => iso ? iso.replace("T", " ").slice(0, 16) + " UTC" : "?";
-  const durMin = (rep.started && rep.finished) ? Math.round((Date.parse(rep.finished) - Date.parse(rep.started)) / 60000) : null;
+  const metrics = runMetrics({ out: OUT, rep, unit: "class" });
   const suiteName = CFG.suite ? path.basename(CFG.suite) : (SUITE ? path.basename(SUITE) : "(suite)");
 
   const L = [];
   L.push(`# Migration Run Report — ${suiteName} (Java+Selenium+TestNG → Playwright+TypeScript)\n`);
   L.push(`**Suite:** \`${suiteName}\``);
   L.push(`**Type:** ${notes.type ? esc(notes.type) : "web"}`);
-  L.push(`**Date:** ${fmt(rep.started)}${rep.finished ? " – " + fmt(rep.finished).slice(11) : ""}`);
-  if (durMin != null) L.push(`**Duration:** ~${durMin} min (agent wall-clock)`);
+  L.push(`**Date:** ${fmt(metrics.first || rep.started)}${(metrics.last || rep.finished) ? " – " + fmt(metrics.last || rep.finished) : ""}`);
+  timelineLines(metrics).forEach(l => L.push(l));
   L.push(`**Outcome:** ${outcome}`);
   if (gate) { L.push(`**Must-pin recovery:** **${gate.mpFound}/${gate.mpTotal}**`); L.push(`**Gate:** ${gate.pass} PASS · ${gate.needsHuman} NEEDS-HUMAN · ${gate.block} BLOCK`); }
   if (pwRun) L.push(`**Playwright:** ${pwRun.passed}/${pwRun.passed + pwRun.failed} passing`);
@@ -522,18 +542,30 @@ function report() {
   L.push("\n---\n");
 
   L.push(`## 6. Cycle history\n`);
-  const vSteps = (rep.steps || []).filter(s => ["gate", "tsc", "playwright"].includes(s.step));
-  const cycles = []; let cur = {};
-  for (const s of vSteps) { cur[s.step] = s; if (s.step === "playwright") { cycles.push(cur); cur = {}; } }
-  if (Object.keys(cur).length) cycles.push(cur);
-  if (cycles.length) {
-    L.push(`| Cycle | gate | tsc | playwright | Outcome |`); L.push(`|---|---|---|---|---|`);
-    cycles.forEach((c, i) => {
-      const cell = (s) => s ? `${s.status === "ok" ? "✅" : "❌"} ${s.seconds || "?"}s` : "—";
-      const pwOut = c.playwright && c.playwright.passed !== undefined ? (c.playwright.failed ? `${c.playwright.failed} failing` : `${c.playwright.passed}/${c.playwright.passed} passing`) : "";
-      const reason = esc((notes.cycleReasons && notes.cycleReasons[i]) || "");
-      L.push(`| ${i + 1} | ${cell(c.gate)} | ${cell(c.tsc)} | ${cell(c.playwright)} | ${[pwOut, reason].filter(Boolean).join(" — ") || "—"} |`);
-    });
+  // Grouped BY BATCH. A "cycle" is a RETRY WITHIN a batch — one row per batch is a clean first pass,
+  // not a fix loop. Concatenating batches (the old behaviour) made a 67-batch run read as 67 retries.
+  const groups = cyclesByBatch(rep);
+  const totalCycles = [...groups.values()].reduce((a, g) => a + g.length, 0);
+  if (totalCycles) {
+    const cell = (s) => s ? `${s.status === "ok" ? "✅" : "❌"} ${s.seconds || "?"}s` : "—";
+    const retried = [...groups.entries()].filter(([, g]) => g.length > 1);
+    if (groups.size > 1) {
+      L.push(`${groups.size} batch(es); ${retried.length} needed more than one cycle. A single cycle means the batch passed first time.\n`);
+      L.push(`| Batch | Cycles | gate | tsc | playwright | Outcome |`); L.push(`|---|---|---|---|---|---|`);
+      let n = 0;
+      for (const [key, g] of groups) g.forEach((c, i) => {
+        const pwOut = c.playwright && c.playwright.passed !== undefined ? (c.playwright.failed ? `${c.playwright.failed} failing` : `${c.playwright.passed}/${c.playwright.passed} passing`) : "";
+        const reason = esc((notes.cycleReasons && notes.cycleReasons[n++]) || "");
+        L.push(`| ${key} | ${i + 1}/${g.length} | ${cell(c.gate)} | ${cell(c.tsc)} | ${cell(c.playwright)} | ${[pwOut, reason].filter(Boolean).join(" — ") || "—"} |`);
+      });
+    } else {
+      L.push(`| Cycle | gate | tsc | playwright | Outcome |`); L.push(`|---|---|---|---|---|`);
+      [...groups.values()][0].forEach((c, i) => {
+        const pwOut = c.playwright && c.playwright.passed !== undefined ? (c.playwright.failed ? `${c.playwright.failed} failing` : `${c.playwright.passed}/${c.playwright.passed} passing`) : "";
+        const reason = esc((notes.cycleReasons && notes.cycleReasons[i]) || "");
+        L.push(`| ${i + 1} | ${cell(c.gate)} | ${cell(c.tsc)} | ${cell(c.playwright)} | ${[pwOut, reason].filter(Boolean).join(" — ") || "—"} |`);
+      });
+    }
   } else L.push(`(single cycle — no fix-loop recorded)`);
   L.push("\n---\n");
 
@@ -550,7 +582,10 @@ function report() {
   L.push(`| Step | Status | Time |`); L.push(`|---|---|---|`);
   let toolSec = 0;
   for (const s of rep.steps || []) { toolSec += parseFloat(s.seconds) || 0; L.push(`| ${s.step} | ${s.status} | ${s.seconds ? s.seconds + " s" : "—"} |`); }
-  if (durMin != null) L.push(`\n**Why these don't sum to ~${durMin} min.** The times above are *deterministic tool* time (~${(toolSec / 60).toFixed(1)} min). The rest of the wall-clock is **agent** work between the tool steps — reading packs, writing specs, diagnosing failures — which the orchestrator can't meter. The difference *is* the agent time.`);
+  // NOT "the difference IS the agent time" — that was the old claim and it is false the moment a run
+  // spans a lunch break or an overnight gap. The difference is agent work PLUS idle time, and the
+  // orchestrator cannot separate them, so it says so instead of guessing.
+  if (metrics.span) L.push(`\n**Why these don't sum to the ${metrics.span} calendar span.** The times above are *deterministic tool* time (~${(toolSec / 60).toFixed(1)} min). The rest is **agent** work between steps — reading packs, writing specs, diagnosing failures — plus any time the machine sat idle between sessions. Neither is metered here.`);
   L.push("\n---\n");
 
   L.push(`## 10. Translation cost\n`);
