@@ -24,7 +24,7 @@ import { fileURLToPath } from "url";
 // Shared with the BDD orchestrator — one implementation of the batch stop and the resume point.
 import { runMetrics, timelineLines, cyclesByBatch } from "./run-metrics.mjs";
 import { extractorJarState, mavenFailureDiagnosis, supersededSteps } from "./extractor-jar.mjs";
-import { admitBatch, grantApproval, stampLedgerApproval, readApproval, describeApproval, ledgerState, covers } from "./batch-admission.mjs";
+import { admitBatch, grantApproval, stampLedgerApproval, readApproval, describeApproval, ledgerState, covers, requireLedger } from "./batch-admission.mjs";
 import { createRequire } from "module";
 
 const argv = process.argv.slice(2);
@@ -220,14 +220,9 @@ function setup() {
 
 // ---------- commands ----------
 function prepare() {
-  if (!has("--no-setup")) setup();
-  if (!SUITE) stopGate(2, "prepare needs --suite <source-suite-root>");
-  const cp = path.join(SUITE, "cp.txt");
-  const jar = path.join(KIT, "tools", "extractor", "target", "qe-extractor.jar");
-  const slicer = path.join(KIT, "tools", "prepare", "prepare_migration.mjs");
-  const records = path.join(OUT, "records.json");
-  const packs = path.join(OUT, "migration-packs");
-
+  // ADMISSION RUNS FIRST — before setup, before anything. A refusal message that claims "before
+  // doing any work" while setup has already provisioned Maven and npm is not true, and the whole
+  // point of admitting a batch early is that a wrong batch number costs a message, not a run.
   // BATCH ADMISSION — before any expensive work. Refuses an out-of-order batch (the new-session
   // hazard: a fresh chat re-inferring `--batch 1` on day 4) and an unapproved one (the drift hazard).
   const BATCH_NO = parseInt(opt("--batch", ""), 10);
@@ -249,6 +244,15 @@ function prepare() {
     out: OUT, requested: Number.isFinite(BATCH_NO) ? BATCH_NO : null, batching: BATCHING,
     force: has("--force-batch"), stop: stopGate, orchestrator: "node <KIT>/tools/orchestrator/orchestrate.mjs",
   });
+
+  if (!has("--no-setup")) setup();
+  if (!SUITE) stopGate(2, "prepare needs --suite <source-suite-root>");
+  const cp = path.join(SUITE, "cp.txt");
+  const jar = path.join(KIT, "tools", "extractor", "target", "qe-extractor.jar");
+  const slicer = path.join(KIT, "tools", "prepare", "prepare_migration.mjs");
+  const records = path.join(OUT, "records.json");
+  const packs = path.join(OUT, "migration-packs");
+
 
   // Check the SUITE up front. A wrong --suite otherwise sails past the classpath step and surfaces
   // as a Java NoSuchFileException about cp.txt inside the extractor — which points at the wrong
@@ -681,12 +685,13 @@ function report() {
 // A SEPARATE command by design: if approval were a flag on prepare, granting it would be a side
 // effect of the agent running the normal sequence — the exact property being removed.
 function approve() {
+  requireLedger({ out: OUT, stop: stopGate });   // before anything ledger-derived
   const st = ledgerState(OUT);
   const batch = parseInt(opt("--batch", ""), 10) || (st.expected || 0);
   const count = has("--all-remaining") ? null : (parseInt(opt("--next", "1"), 10) || 1);
   if (st.expected && batch !== st.expected)
     console.log(`\n\u26a0  Note: the ledger expects batch ${st.expected} next; you are approving from ${batch}.`);
-  grantApproval({ out: OUT, from: batch, count, note: opt("--note", null), stop: stopGate });
+  grantApproval({ out: OUT, from: batch, count, note: opt("--note", null), stop: stopGate, orchestrator: "node <KIT>/tools/orchestrator/orchestrate.mjs" });
 }
 
 const table = { setup, prepare, validate, status, report, approve };

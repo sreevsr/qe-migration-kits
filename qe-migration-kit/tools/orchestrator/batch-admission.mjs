@@ -88,7 +88,23 @@ export function describeApproval(a) {
  * `approve` subcommand. Deliberately a SEPARATE command a human types — not a flag on prepare — so
  * that granting consent can never be a side effect of the agent running the normal sequence.
  */
-export function grantApproval({ out, from, count, note, stop }) {
+/** Must be called BEFORE anything ledger-derived, or the caller prints nonsense about a ledger
+ *  that does not exist ("the ledger expects batch 1") on its way to reporting that there is none. */
+export function requireLedger({ out, stop }) {
+  if (fs.existsSync(path.join(out, "migration-ledger.json"))) return;
+  console.error(`\n\u26d4 NO LEDGER IN: ${out}`);
+  console.error(`   approve records consent for a run that is already under way, so there must be a ledger here.`);
+  console.error(`   This directory has none, which almost always means the command was run from the wrong place:`);
+  console.error(`   with no --out and no migration.json, the work dir defaults to the CURRENT directory.`);
+  if (fs.existsSync(path.join(out, "work", "migration-ledger.json")))
+    console.error(`\n   The ledger is in the work/ subdirectory here \u2014 add:  --out "${path.join(out, "work")}"`);
+  else
+    console.error(`\n   Fix: cd into the migration project (the folder holding migration.json) and run it there.`);
+  stop(2, `no migration-ledger.json in ${out}.`);
+}
+
+export function grantApproval({ out, from, count, note, stop, orchestrator }) {
+  requireLedger({ out, stop });
   if (typeof from !== "number" || from < 1) stop(2, "approve needs --batch <n> (the next batch to admit); see `status` for which that is.");
   if (count !== null && (!Number.isInteger(count) || count < 1)) stop(2, "approve --next <k> needs a positive whole number of batches.");
   const a = { from, count, granted_at: new Date().toISOString(), granted_by: who(), note: note || null, consumed: [] };
@@ -117,6 +133,20 @@ export function admitBatch({ out, requested, batching, force, stop, orchestrator
   if (n === null) return null;
 
   // ---- 1. RESUME POINT ------------------------------------------------------------------------
+  // A FINISHED engagement first. Without this the message reads "Ledger expects: batch 5 of 4" and
+  // then helpfully suggests preparing batch 5 — a batch that cannot exist. Correct value, wrong
+  // message: the number is right, the sentence built from it is nonsense.
+  if (st.total && st.expected > st.total && !force) {
+    console.error(`\n\u2705 ENGAGEMENT COMPLETE \u2014 nothing to prepare.`);
+    console.error(`   All ${st.total} batch(es) are migrated, gated and validated (last: batch ${st.last.batch} at ${st.last.validated_at}).`);
+    console.error(`   You asked for batch ${n}, which is already done.`);
+    console.error(``);
+    console.error(`   If you meant to inspect the result:   ${orchestrator} report`);
+    console.error(`   If you meant to re-run batch ${n} deliberately, pass --force-batch (recorded in the ledger).`);
+    console.error(`   If the source suite has CHANGED and you want a fresh engagement, run init into a new folder`);
+    console.error(`   rather than re-preparing this one \u2014 the ledger and packs here describe the old feature list.`);
+    stop(51, `engagement complete (${st.total} of ${st.total} batches); batch ${n} is already validated.`);
+  }
   if (n !== st.expected && !force) {
     const done = st.last && st.last.validated_at;
     console.error(`\n\u26d4 OUT-OF-ORDER BATCH \u2014 refused before doing any work.`);

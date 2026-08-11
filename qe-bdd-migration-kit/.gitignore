@@ -10,6 +10,7 @@ migration-packs/
 migration-ledger.json
 migration-run-report.json
 batch.json
+batch-approval.json
 cp.txt
 
 # Local noise

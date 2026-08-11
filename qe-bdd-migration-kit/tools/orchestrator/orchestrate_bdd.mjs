@@ -90,7 +90,7 @@ function sharedModule(file) {
   console.error(`   Check --testng-kit, or the "testngKit"/"kit" entries in migration.json.`);
   process.exit(11);
 }
-const { admitBatch, grantApproval, stampLedgerApproval, readApproval, describeApproval, ledgerState, covers } =
+const { admitBatch, grantApproval, stampLedgerApproval, readApproval, describeApproval, ledgerState, covers, requireLedger } =
   await import(sharedModule("batch-admission.mjs"));
 const { runMetrics, timelineLines, cyclesByBatch } = await import(sharedModule("run-metrics.mjs"));
 const { extractorJarState, mavenFailureDiagnosis, supersededSteps } = await import(sharedModule("extractor-jar.mjs"));
@@ -199,12 +199,9 @@ function setup() {
 }
 
 function prepare() {
-  if (!has("--no-setup")) setup();
-  if (!SUITE) stopGate(2, "prepare needs --suite <cucumber-suite-root>");
+  // ADMISSION RUNS FIRST — see the TestNG twin. A refusal claiming "before doing any work" while
+  // setup has already run is not true.
   fs.mkdirSync(OUT, { recursive: true });
-  // A new prepare supersedes any earlier stop (e.g. a resolved exit-15 on unbound steps). If this
-  // run stops again, stopGate re-sets it.
-  { const rep = loadReport(); delete rep.stopped; saveReport(rep); }
   // BATCH ADMISSION — first thing, before any expensive work. Refuses an out-of-order batch (the
   // new-session hazard) and an unapproved one (the drift hazard). A full-suite run is unaffected.
   const BATCH_NO = parseInt(opt("--batch", ""), 10);
@@ -225,6 +222,12 @@ function prepare() {
     out: OUT, requested: Number.isFinite(BATCH_NO) ? BATCH_NO : null, batching: BATCHING,
     force: has("--force-batch"), stop: stopGate, orchestrator: "node <BDD_KIT>/tools/orchestrator/orchestrate_bdd.mjs",
   });
+
+  if (!has("--no-setup")) setup();
+  if (!SUITE) stopGate(2, "prepare needs --suite <cucumber-suite-root>");
+  // A new prepare supersedes any earlier stop (e.g. a resolved exit-15 on unbound steps). If this
+  // run stops again, stopGate re-sets it.
+  { const rep = loadReport(); delete rep.stopped; saveReport(rep); }
 
   const T = (...p) => path.join(KIT, "tools", ...p);
   const cp = path.join(SUITE, "cp.txt");
@@ -681,12 +684,13 @@ function report() {
 // A SEPARATE command, deliberately. If approval were a flag on prepare, granting it would be a side
 // effect of the agent running the normal sequence — which is exactly the property we are removing.
 function approve() {
+  requireLedger({ out: OUT, stop: stopGate });   // before anything ledger-derived
   const st = ledgerState(OUT);
   const batch = parseInt(opt("--batch", ""), 10) || (st.expected || 0);
   const count = has("--all-remaining") ? null : (parseInt(opt("--next", "1"), 10) || 1);
   if (st.expected && batch !== st.expected)
     console.log(`\n\u26a0  Note: the ledger expects batch ${st.expected} next; you are approving from ${batch}.`);
-  grantApproval({ out: OUT, from: batch, count, note: opt("--note", null), stop: stopGate });
+  grantApproval({ out: OUT, from: batch, count, note: opt("--note", null), stop: stopGate, orchestrator: "node <KIT>/tools/orchestrator/orchestrate_bdd.mjs" });
 }
 
 function usage() {
