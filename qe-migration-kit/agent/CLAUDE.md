@@ -157,6 +157,12 @@ node <KIT>/tools/orchestrator/orchestrate.mjs status --out <WORK>          # pri
 refuses a batch the ledger does not expect (**exit 51**) before doing any work, so a wrong guess
 costs a message rather than a day's output — but do not rely on the refusal instead of `status`.
 
+**A cached extractor is not a failure.** If the jar is present but older than the extractor's own
+sources, `setup` rebuilds it. When that rebuild cannot run — on a corporate network this is almost
+always Maven Central behind a TLS-inspecting proxy — the existing jar is used and the step is
+recorded as `using cached extractor`, not `FAILED`. The run is valid; say so if asked. Only a
+MISSING jar with a failed build is fatal, because there is nothing to fall back on.
+
 - `migration-ledger.json` in <WORK> is the cross-batch record: which classes, which batch, prepared
   and validated timestamps, gate + playwright per batch, and every skip with its reason. It is the
   hand-off artifact for the whole engagement. Never edit it by hand.

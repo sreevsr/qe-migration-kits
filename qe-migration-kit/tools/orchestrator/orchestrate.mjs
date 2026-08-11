@@ -23,6 +23,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 // Shared with the BDD orchestrator — one implementation of the batch stop and the resume point.
 import { runMetrics, timelineLines, cyclesByBatch } from "./run-metrics.mjs";
+import { extractorJarState, mavenFailureDiagnosis, supersededSteps } from "./extractor-jar.mjs";
 import { admitBatch, grantApproval, stampLedgerApproval, readApproval, describeApproval, ledgerState, covers } from "./batch-admission.mjs";
 import { createRequire } from "module";
 
@@ -172,11 +173,30 @@ function setup() {
   console.log("  \u2713 prerequisites present (java, mvn, node, npx)");
 
   // 2. extractor jar (kit-owned) \u2014 build if absent
-  const jar = path.join(KIT, "tools", "extractor", "target", "qe-extractor.jar");
-  if (!fs.existsSync(jar)) {
+  const extractorDir = path.join(KIT, "tools", "extractor");
+  const jar = path.join(extractorDir, "target", "qe-extractor.jar");
+  const js = extractorJarState(extractorDir, jar);
+  if (js.state === "absent") {
     console.log("  \u2026 extractor jar missing \u2014 building (one-time)");
-    const b = run("setup:build-extractor", `mvn -q clean package`, path.join(KIT, "tools", "extractor"));
-    if (!b.ok) { console.log("\u26d4 extractor build failed (see output above)."); process.exit(2); }
+    const b = run("setup:build-extractor", `mvn -q clean package`, extractorDir);
+    if (!b.ok) {
+      console.error("\n\u26d4 extractor build failed and there is no jar to fall back to.");
+      mavenFailureDiagnosis();
+      process.exit(2);
+    }
+    console.log("  \u2713 extractor jar built");
+  } else if (js.state === "stale") {
+    // A jar OLDER than the sources was previously used forever, silently: "the file exists" was the
+    // only test. Rebuild — but `package`, NOT `clean package`: clean deletes the very jar we would
+    // otherwise fall back on, turning a recoverable proxy failure into a dead run.
+    console.log(`  \u2026 extractor sources changed since the jar was built \u2014 rebuilding`);
+    const b = run("setup:build-extractor", `mvn -q package`, extractorDir);
+    if (!b.ok) {
+      markStepStatus("setup:build-extractor", "cached");
+      console.log(`  \u26a0 rebuild failed \u2014 USING CACHED EXTRACTOR (jar built ${js.jarTime}, sources changed ${js.srcTime}).`);
+      console.log(`     The run continues and is valid, but the extractor may not carry the newest source changes.`);
+      mavenFailureDiagnosis(console.log);
+    } else console.log("  \u2713 extractor jar rebuilt");
   }
   console.log("  \u2713 extractor jar ready");
 
@@ -431,6 +451,17 @@ function status() {
   }
 }
 
+// Rewrite the status of the step just recorded by run(). Used when a FAILED tool call is not
+// actually a failed RUN — the cached-extractor fallback — so §9 does not carry a bare FAILED for
+// something the orchestrator deliberately recovered from.
+function markStepStatus(step, status) {
+  const rep = loadReport();
+  for (let i = (rep.steps || []).length - 1; i >= 0; i--) {
+    if (rep.steps[i].step === step) { rep.steps[i].status = status; break; }
+  }
+  saveReport(rep);
+}
+
 function report() {
   const rep = loadReport();
   // REFUSE to render a report for a directory that is not a work dir. Before this guard, pointing
@@ -602,7 +633,16 @@ function report() {
   L.push(`## 9. Pipeline steps\n`);
   L.push(`| Step | Status | Time |`); L.push(`|---|---|---|`);
   let toolSec = 0;
-  for (const s of rep.steps || []) { toolSec += parseFloat(s.seconds) || 0; L.push(`| ${s.step} | ${s.status} | ${s.seconds ? s.seconds + " s" : "—"} |`); }
+  const sup = supersededSteps(rep.steps || []);
+  let sawCached = false;
+  (rep.steps || []).forEach((s, i) => {
+    toolSec += parseFloat(s.seconds) || 0;
+    if (s.status === "cached") sawCached = true;
+    const status = s.status === "cached" ? "using cached extractor"
+      : (sup.has(i) ? "FAILED (superseded — a later attempt succeeded)" : s.status);
+    L.push(`| ${s.step} | ${status} | ${s.seconds ? s.seconds + " s" : "—"} |`);
+  });
+  if (sawCached) L.push(`\n*Using cached extractor:* the Maven rebuild could not run (typically a corporate proxy), so the previously built extractor jar was used. The run is valid; the extractor may not carry the newest source changes.`);
   // NOT "the difference IS the agent time" — that was the old claim and it is false the moment a run
   // spans a lunch break or an overnight gap. The difference is agent work PLUS idle time, and the
   // orchestrator cannot separate them, so it says so instead of guessing.

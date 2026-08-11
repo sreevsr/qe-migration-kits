@@ -93,6 +93,7 @@ function sharedModule(file) {
 const { admitBatch, grantApproval, stampLedgerApproval, readApproval, describeApproval, ledgerState, covers } =
   await import(sharedModule("batch-admission.mjs"));
 const { runMetrics, timelineLines, cyclesByBatch } = await import(sharedModule("run-metrics.mjs"));
+const { extractorJarState, mavenFailureDiagnosis, supersededSteps } = await import(sharedModule("extractor-jar.mjs"));
 
 const F = {
   features: () => path.join(OUT, "features.json"),
@@ -165,11 +166,25 @@ function setup() {
   if (missing.length) stopGate(11, `missing prerequisite(s): ${missing.join(", ")}. Install, then open a FRESH terminal (PATH changes only apply to new terminals).`);
   console.log("  \u2713 prerequisites present (java, mvn, node, npx)");
 
-  const jar = path.join(TESTNG_KIT, "tools", "extractor", "target", "qe-extractor.jar");
-  if (!fs.existsSync(jar)) {
+  const extractorDir = path.join(TESTNG_KIT, "tools", "extractor");
+  const jar = path.join(extractorDir, "target", "qe-extractor.jar");
+  const pom = path.join(extractorDir, "pom.xml");
+  const js = extractorJarState(extractorDir, jar);
+  if (js.state === "absent") {
     console.log("  \u2026 building the shared extractor jar");
-    const r = run("build-extractor", `mvn -q -f "${path.join(TESTNG_KIT, "tools", "extractor", "pom.xml")}" clean package`);
-    if (!r.ok) stopGate(11, `could not build the shared extractor at ${TESTNG_KIT}. Pass --testng-kit <path-to-qe-migration-kit>.`);
+    const r = run("build-extractor", `mvn -q -f "${pom}" clean package`);
+    if (!r.ok) { mavenFailureDiagnosis(); stopGate(11, `could not build the shared extractor at ${TESTNG_KIT}, and there is no jar to fall back to. Pass --testng-kit <path-to-qe-migration-kit>.`); }
+  } else if (js.state === "stale") {
+    // `package`, NOT `clean package`: clean would delete the jar we fall back on, turning a
+    // recoverable proxy failure into a dead run.
+    console.log("  \u2026 shared extractor sources changed since the jar was built \u2014 rebuilding");
+    const r = run("build-extractor", `mvn -q -f "${pom}" package`);
+    if (!r.ok) {
+      markStepStatus("build-extractor", "cached");
+      console.log(`  \u26a0 rebuild failed \u2014 USING CACHED EXTRACTOR (jar built ${js.jarTime}, sources changed ${js.srcTime}).`);
+      console.log(`     The run continues and is valid, but the extractor may not carry the newest source changes.`);
+      mavenFailureDiagnosis(console.log);
+    } else console.log("  \u2713 shared extractor jar rebuilt");
   }
   console.log("  \u2713 shared extractor jar ready");
   const gate = path.join(TESTNG_KIT, "tools", "gate", "parity_check_ast.mjs");
@@ -433,6 +448,15 @@ function status() {
     console.log(`\n  (.feature copy count not shown \u2014 pass --pw <playwright-project> to include it)`);
 }
 
+// Rewrite the status of the step just recorded by run() — see the TestNG twin.
+function markStepStatus(step, status) {
+  const rep = loadReport();
+  for (let i = (rep.steps || []).length - 1; i >= 0; i--) {
+    if (rep.steps[i].step === step) { rep.steps[i].status = status; break; }
+  }
+  saveReport(rep);
+}
+
 function report() {
   const rep = loadReport();
   // REFUSE to render a report for a directory that is not a work dir. Before this guard, pointing
@@ -612,7 +636,16 @@ function report() {
   L.push(`## 9. Pipeline steps\n`);
   L.push(`| Step | Status | Time |`); L.push(`|---|---|---|`);
   let toolSec = 0;
-  for (const s of rep.steps || []) { toolSec += parseFloat(s.seconds) || 0; L.push(`| ${s.step} | ${s.status} | ${s.seconds ? s.seconds + " s" : "—"} |`); }
+  const sup = supersededSteps(rep.steps || []);
+  let sawCached = false;
+  (rep.steps || []).forEach((s, i) => {
+    toolSec += parseFloat(s.seconds) || 0;
+    if (s.status === "cached") sawCached = true;
+    const status = s.status === "cached" ? "using cached extractor"
+      : (sup.has(i) ? "FAILED (superseded — a later attempt succeeded)" : s.status);
+    L.push(`| ${s.step} | ${status} | ${s.seconds ? s.seconds + " s" : "—"} |`);
+  });
+  if (sawCached) L.push(`\n*Using cached extractor:* the Maven rebuild could not run (typically a corporate proxy), so the previously built extractor jar was used. The run is valid; the extractor may not carry the newest source changes.`);
   if (metrics.span) L.push(`\n**Why these don't sum to the ${metrics.span} calendar span.** The times above are *deterministic tool* time (~${(toolSec / 60).toFixed(1)} min). The rest is **agent** work between steps — reading packs, writing step files, diagnosing failures — plus any time the machine sat idle between sessions. Neither is metered here.`);
   L.push("\n---\n");
 
