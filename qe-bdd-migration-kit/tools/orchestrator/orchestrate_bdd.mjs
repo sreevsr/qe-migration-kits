@@ -403,7 +403,7 @@ function status() {
       const led = JSON.parse(fs.readFileSync(ledgerPath, "utf8"));
       const last = led.batches[led.batches.length - 1];
       console.log(`\nEngagement: ${led.suite}`);
-      console.log(`Feature list fingerprint: ${led.fingerprint} (${led.feature_count} features) \u2014 batches are slices of the SORTED feature list; if this changes, boundaries move.`);
+      console.log(`Feature list fingerprint: ${led.fingerprint} (${led.feature_count} features) \u2014 a batch is the next N features the ledger does not yet account for; if this list changes, scope has moved.`);
       console.log(`\nBatches (by FEATURE):`);
       for (const b of led.batches) {
         const v = b.validated_at

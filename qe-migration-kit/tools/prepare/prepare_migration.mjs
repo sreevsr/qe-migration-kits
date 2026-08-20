@@ -127,7 +127,7 @@ const batching = ONLY.size > 0 || SKIP.size > 0 || BATCH_SIZE > 0;
 let ALREADY = [];
 
 // ---- LEDGER (append-only, spans batches) + DRIFT DETECTION -------------------------------
-// Batches are slices of the SORTED class list. If the source suite gains or loses a class between
+// A batch is the next N unsliced classes from the ledger (see batch-scope.mjs). If the source suite
 // batches, that list shifts and "--batch 4" silently covers a DIFFERENT set — you re-migrate one
 // class and skip another, with nothing to notice. So fingerprint the list and refuse to continue a
 // batched run whose fingerprint moved. This is the check that prevents silent test loss on a
@@ -157,7 +157,8 @@ if (batching && ledger.batches.length && ledger.fingerprint !== FINGERPRINT) {
   console.error(`\nERROR: the source suite's class list CHANGED since this ledger started.`);
   console.error(`  ledger fingerprint : ${ledger.fingerprint}  (${ledger.class_count} classes)`);
   console.error(`  current fingerprint: ${FINGERPRINT}  (${allClasses.length} classes)`);
-  console.error(`\nBatches are slices of the sorted class list, so the boundaries have MOVED: "--batch ${BATCH_NO}"`);
+  console.error(`\nA batch is the next N classes the ledger does not yet account for, so a changed list no longer`);
+  console.error(`causes silent skips \u2014 but the engagement's SCOPE has changed under you: "--batch ${BATCH_NO}"`);
   console.error(`no longer means what it meant in earlier batches. Some classes would be migrated twice and`);
   console.error(`others skipped silently. Re-plan the batches against the new list (start a fresh --out),`);
   console.error(`or pass --accept-drift if you know exactly why the list changed and accept the consequence.`);

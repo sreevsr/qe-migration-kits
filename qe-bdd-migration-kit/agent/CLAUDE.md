@@ -237,7 +237,8 @@ every batch with dates and results, skipped features with reasons, and a literal
 batch is unfinished — re-run it, don't skip past it.
 
 **If prepare exits 3 — the FEATURE list drifted.** The suite gained or lost a .feature since the
-ledger started, so batch boundaries have MOVED: some features would be migrated twice, others missed
+ledger started, so the engagement's SCOPE has changed: a renamed or re-added feature counts as
+unmigrated and is translated again, and the ledger still names features that may no longer exist
 silently. STOP and say so. Do NOT pass `--accept-drift` on your own judgement.
 
 **Never hand-filter.** Do not translate "a subset" by picking packs yourself, and NEVER edit

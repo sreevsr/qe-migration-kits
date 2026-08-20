@@ -190,7 +190,8 @@ It prints every batch with its dates and results, the skips with reasons, and a 
 never validated, that batch is unfinished — re-run it, don't skip past it.
 
 **If prepare exits 3 — the class list DRIFTED.** The source suite gained or lost a test class since
-this ledger started. Batches are slices of the SORTED class list, so the boundaries have moved:
+this ledger started. A batch is the next N classes the ledger does not yet account for, so nothing
+is silently skipped — but the engagement's SCOPE has changed under you:
 continuing would re-migrate some classes and silently miss others. STOP and tell the human exactly
 that. Do NOT pass `--accept-drift` on your own judgement — only if they instruct it, knowing the
 consequence. The honest fix is usually to re-plan the batches against the new list in a fresh <WORK>.

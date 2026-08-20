@@ -102,9 +102,11 @@ function main() {
     console.error(`\nERROR: the suite's FEATURE list changed since this ledger started.`);
     console.error(`  ledger : ${ledger.fingerprint} (${ledger.feature_count} features)`);
     console.error(`  current: ${FINGERPRINT} (${allFeatures.length} features)`);
-    console.error(`\nBatches are slices of the sorted feature list, so the boundaries have MOVED — some features`);
-    console.error(`would be migrated twice and others skipped silently. Re-plan against the new list (fresh --out),`);
-    console.error(`or pass --accept-drift if you know why and accept the consequence.`);
+    console.error(`\nA batch is the next N features the ledger does not yet account for, so a changed list no`);
+    console.error(`longer causes silent skips — but the engagement's SCOPE has changed under you: a renamed or`);
+    console.error(`re-added feature counts as unmigrated and will be translated again, and the ledger still names`);
+    console.error(`features that may no longer exist. Re-plan against the new list (fresh --out), or pass`);
+    console.error(`--accept-drift if you know why and accept the consequence.`);
     if (!argv.includes("--accept-drift")) process.exit(3);
     console.error(`\n--accept-drift given: continuing. Recorded in the ledger.`);
   }

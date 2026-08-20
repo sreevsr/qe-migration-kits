@@ -214,7 +214,7 @@ and the report reads "migrated N of M; skipped K [reasons]."
 - `status --out <WORK>` prints the whole engagement and a literal
   `RESUME HERE: prepare --batch K`.
 - **Drift (exit 3):** batches are slices of the *sorted* class list. If the suite gains
-  or loses a class mid-engagement the boundaries move — `--batch 4` would re-migrate
+  or loses a class mid-engagement the engagement scope moves — the ledger still names
   some classes and silently skip others. The ledger fingerprints the list and refuses
   to continue. `--accept-drift` overrides knowingly (and is recorded).
 - **Batch checkpoint (exit 50):** a green batch with more remaining stops for a human.
