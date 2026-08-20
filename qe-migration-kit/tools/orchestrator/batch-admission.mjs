@@ -57,6 +57,9 @@ export function ledgerState(out) {
     exists: true,
     last,
     total: last.total_batches || null,
+    // remaining_after is authoritative for "is the engagement finished"; total_batches is a moving
+    // projection once the batch size can vary between sessions.
+    remainingAfter: typeof last.remaining_after === "number" ? last.remaining_after : null,
     // A prepared-but-never-validated batch is resumed, not advanced past.
     expected: last.validated_at ? last.batch + 1 : last.batch,
   };
@@ -136,7 +139,11 @@ export function admitBatch({ out, requested, batching, force, stop, orchestrator
   // A FINISHED engagement first. Without this the message reads "Ledger expects: batch 5 of 4" and
   // then helpfully suggests preparing batch 5 — a batch that cannot exist. Correct value, wrong
   // message: the number is right, the sentence built from it is nonsense.
-  if (st.total && st.expected > st.total && !force) {
+  // `total` is now a PROJECTION (batches run + ceil(remaining / current size)), so it moves whenever
+  // the user changes the size. It can no longer be the test for "engagement finished" — the slicer
+  // owns that, and reports NOTHING TO DO when the ledger accounts for every item. This branch stays
+  // only for the case the ledger itself marks complete.
+  if (st.total && st.expected > st.total && st.last && st.last.remaining_after === 0 && !force) {
     console.error(`\n\u2705 ENGAGEMENT COMPLETE \u2014 nothing to prepare.`);
     console.error(`   All ${st.total} batch(es) are migrated, gated and validated (last: batch ${st.last.batch} at ${st.last.validated_at}).`);
     console.error(`   You asked for batch ${n}, which is already done.`);
@@ -151,7 +158,7 @@ export function admitBatch({ out, requested, batching, force, stop, orchestrator
     const done = st.last && st.last.validated_at;
     console.error(`\n\u26d4 OUT-OF-ORDER BATCH \u2014 refused before doing any work.`);
     console.error(`   You asked for : batch ${n}`);
-    console.error(`   Ledger expects: batch ${st.expected}${st.total ? ` of ${st.total}` : ""}`);
+    console.error(`   Ledger expects: batch ${st.expected}${st.remainingAfter !== null ? ` (${st.remainingAfter} item(s) still unmigrated)` : (st.total ? ` of ~${st.total} projected` : "")}`);
     console.error(`   Last recorded : batch ${st.last.batch} \u2014 ${done ? `validated ${st.last.validated_at}` : "PREPARED BUT NEVER VALIDATED"}`);
     console.error(``);
     if (n < st.expected) {
@@ -165,7 +172,9 @@ export function admitBatch({ out, requested, batching, force, stop, orchestrator
     }
     console.error(``);
     console.error(`   Do this instead:  ${orchestrator} status          (shows the resume point)`);
-    console.error(`                     ${orchestrator} prepare --batch ${st.expected} --batch-size ${st.last.size || "<size>"}`);
+    console.error(`                     ${orchestrator} prepare --batch ${st.expected} --batch-size <the size asked for THIS session>`);
+    console.error(`   The size may differ from last session's ${st.last.size || "?"} \u2014 a batch is the next N items`);
+    console.error(`   the ledger does not yet account for, so the sizes compose without gaps.`);
     console.error(`   If you genuinely mean to re-run batch ${n}, pass --force-batch (recorded in the ledger).`);
     stop(51, `requested batch ${n}, ledger expects ${st.expected}.`);
   }

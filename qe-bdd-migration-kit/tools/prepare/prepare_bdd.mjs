@@ -21,6 +21,8 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import { fileURLToPath } from "url";
+// Shared with the TestNG slicer — ONE definition of "which items does this batch cover".
+import { alreadyMigrated, nextBatchScope, nothingRemaining } from "./batch-scope.mjs";
 
 const norm = p => p.replace(/\\/g, "/");
 
@@ -108,15 +110,24 @@ function main() {
   }
   let inScopeFeatures;
   if (BATCH_SIZE > 0) {
-    const ordered = [...candF].sort();
-    const totalBatches = Math.ceil(ordered.length / BATCH_SIZE);
-    if (BATCH_NO < 1 || BATCH_NO > totalBatches) {
-      console.error(`\nERROR: --batch ${BATCH_NO} out of range. ${ordered.length} migratable feature(s) at --batch-size ${BATCH_SIZE} = ${totalBatches} batch(es).`);
+    // THE NEXT N FEATURES NOT YET MIGRATED, from the ledger — not an absolute slice. The size is a
+    // plain-English instruction re-given each session; an absolute slice silently skips features the
+    // moment it changes ("batches of 3" then "batches of 5" loses four). See batch-scope.mjs.
+    const ordered = [...candF].sort();     // display names come from featName(); compare on those
+    const orderedNames = ordered.map(featName);
+    const done = alreadyMigrated(ledger, "features");
+    const scope = nextBatchScope({ ordered: orderedNames, done, size: BATCH_SIZE,
+                                   requested: BATCH_NO, batchesRun: ledger.batches.length });
+    if (!scope.inScope.length) {
+      console.error(`\nNOTHING TO DO: ${nothingRemaining("feature", orderedNames.length)}`);
       process.exit(2);
     }
-    inScopeFeatures = ordered.slice((BATCH_NO - 1) * BATCH_SIZE, (BATCH_NO - 1) * BATCH_SIZE + BATCH_SIZE);
-    batch.features_deferred.push(...ordered.filter(f => !inScopeFeatures.includes(f)).map(featName));
-    batch.batch = { index: BATCH_NO, size: BATCH_SIZE, total_batches: totalBatches, migratable: ordered.length };
+    const inScopeSet = new Set(scope.inScope);
+    inScopeFeatures = ordered.filter(f => inScopeSet.has(featName(f)));
+    batch.features_deferred.push(...orderedNames.filter(n => !inScopeSet.has(n)));
+    batch.batch = { index: scope.index, size: BATCH_SIZE, total_batches: scope.projectedTotal,
+                    migratable: orderedNames.length, already_done: scope.alreadyDone,
+                    remaining_after: scope.remainingAfter, total_projected: true };
   } else inScopeFeatures = candF;
   batch.features_in_scope = inScopeFeatures.map(featName);
 

@@ -51,6 +51,9 @@ const SKIP = parseList(opt("--skip", ""), opt("--skip-file", ""));
 // two people get the same slice. Composes with the others: SKIP is removed first, then ONLY filters,
 // then the remainder is chunked.
 const BATCH_SIZE = parseInt(opt("--batch-size", "0"), 10) || 0;
+// The ledger is needed to decide scope, which happens before the LEDGER section below defines its
+// own path. Same resolution, deliberately duplicated rather than reordering the whole file.
+const EARLY_LEDGER_PATH = opt("--ledger", path.join(OUT, "migration-ledger.json"));
 const BATCH_NO = parseInt(opt("--batch", "1"), 10) || 1;
 
 // ---- gather every .java file under the repo, index by simple class name ----
@@ -95,16 +98,23 @@ for (const cls of allClasses) {
   else candidates.push(cls);
 }
 if (BATCH_SIZE > 0) {
-  const ordered = [...candidates].sort();            // stable slice: same batch K for everyone
-  const totalBatches = Math.ceil(ordered.length / BATCH_SIZE);
-  if (BATCH_NO < 1 || BATCH_NO > totalBatches) {
-    console.error(`\nERROR: --batch ${BATCH_NO} is out of range. ${ordered.length} migratable class(es) at --batch-size ${BATCH_SIZE} = ${totalBatches} batch(es).`);
+  // A batch is THE NEXT N CLASSES NOT YET MIGRATED — read from the ledger — not an absolute slice of
+  // the sorted list. The size is a plain-English instruction the user re-gives every session, so an
+  // absolute slice silently skips classes the moment the size changes. See batch-scope.mjs.
+  const ordered = [...candidates].sort();          // stable order, so "the next N" is deterministic
+  const priorLedger = (() => { try { return JSON.parse(fs.readFileSync(EARLY_LEDGER_PATH, "utf8")); } catch { return null; } })();
+  const done = alreadyMigrated(priorLedger, "classes");
+  const scope = nextBatchScope({ ordered, done, size: BATCH_SIZE, requested: BATCH_NO,
+                                 batchesRun: (priorLedger && priorLedger.batches || []).length });
+  if (!scope.inScope.length) {
+    console.error(`\nNOTHING TO DO: ${nothingRemaining("class", ordered.length)}`);
     process.exit(2);
   }
-  const start = (BATCH_NO - 1) * BATCH_SIZE;
-  batch.in_scope = ordered.slice(start, start + BATCH_SIZE);
+  batch.in_scope = scope.inScope;
   batch.deferred.push(...ordered.filter(c => !batch.in_scope.includes(c)));
-  batch.batch = { index: BATCH_NO, size: BATCH_SIZE, total_batches: totalBatches, migratable: ordered.length };
+  batch.batch = { index: scope.index, size: BATCH_SIZE, total_batches: scope.projectedTotal,
+                  migratable: ordered.length, already_done: scope.alreadyDone,
+                  remaining_after: scope.remainingAfter, total_projected: true };
 } else {
   batch.in_scope = candidates;
 }

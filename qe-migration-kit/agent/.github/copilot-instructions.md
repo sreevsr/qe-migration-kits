@@ -145,6 +145,15 @@ node <KIT>/tools/orchestrator/orchestrate.mjs validate --kit <KIT> --out <WORK> 
 - After a green `validate`, the orchestrator EXITS 50 = **BATCH CHECKPOINT**. This is NOT a failure:
   it means "batch K done, more remain". Report the batch, then ask the human whether to continue.
   You cannot chain on your own: the next `prepare` exits 52 until the HUMAN runs `approve`.
+**Batch size can change between sessions — say the number you were told, not yesterday's.** A batch
+is *the next N items the ledger does not yet account for*, so "batches of 3" on Monday and "batches
+of 5" on Tuesday compose correctly: Tuesday's first batch starts at the next unmigrated item, not at
+an offset computed from 5. Never carry a previous session's size forward, and never adjust the
+number the human gave you to "line up" with earlier batches — there is nothing to line up with.
+
+Progress is reported as **items done / items remaining**. A "batch K of T" total is a PROJECTION at
+the current size and moves if the size changes; do not present it to the human as a fixed plan.
+
 **RESUMING IN A NEW SESSION (a multi-day engagement).** A large suite is migrated over several days,
 and each day starts a FRESH session with no memory of the last one. The human's instruction is
 word-for-word the same as day one ("run it in batches of N"), so inferring `--batch 1` again is an

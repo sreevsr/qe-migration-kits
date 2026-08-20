@@ -432,7 +432,7 @@ function status() {
       if (last && typeof last.batch === "number" && last.total_batches > 1) {
         const next = last.validated_at ? last.batch + 1 : last.batch;
         if (next <= last.total_batches)
-          console.log(`\nRESUME HERE: prepare --batch ${next} --batch-size ${last.size}${last.validated_at ? "" : "   (batch " + last.batch + " was prepared but never validated)"}`);
+          console.log(`\nRESUME HERE: prepare --batch ${next} --batch-size <the size the human asked for this session>${last.validated_at ? "" : "   (batch " + last.batch + " was prepared but never validated)"}`);
         else console.log(`\nAll ${last.total_batches} batch(es) validated. Nothing to resume.`);
         const appr = readApproval(OUT);
         console.log(`Approval on file: ${describeApproval(appr)}`);

@@ -25,6 +25,8 @@ jobs:
         run: python3 qe-migration-kit/tools/check_dropins.py
       - name: Manuals name only real flags and exit codes
         run: python3 qe-migration-kit/tools/check_manual_flags.py
+      - name: Duplicated shared modules are byte-identical
+        run: python3 qe-migration-kit/tools/check_shared_copies.py
       - name: Orchestrators parse
         run: |
           node --check qe-migration-kit/tools/orchestrator/orchestrate.mjs

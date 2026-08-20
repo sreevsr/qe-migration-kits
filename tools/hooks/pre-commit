@@ -28,6 +28,7 @@ done
 if [ -n "$PY" ]; then
   "$PY" qe-migration-kit/tools/check_dropins.py || rc=1
   "$PY" qe-migration-kit/tools/check_manual_flags.py || rc=1
+  "$PY" qe-migration-kit/tools/check_shared_copies.py || rc=1
 else
   # Skip loudly rather than block: CI runs these same two checks on every push, so a machine with
   # no working python loses a local warning, not the guard.
