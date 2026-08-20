@@ -75,6 +75,11 @@ export function runMetrics({ out, rep, unit = "class" }) {
   const unitsKey = unit === "feature" ? "features" : "classes";
   const unitsDone = validated.reduce((a, b) => a + ((b[unitsKey] || []).length), 0);
   const blanket = validated.filter(b => b.approval && b.approval.mode === "all-remaining").length;
+  // HOW each batch's consent reached the tool. `relayed` = the agent ran approve after asking the
+  // human in chat; `direct` = a human typed it in a terminal. Both are consent, and neither is
+  // verifiable by this tool — but a reader of the report is entitled to know which was claimed.
+  const relayed = validated.filter(b => b.approval && b.approval.grant_mode === "relayed").length;
+  const direct = validated.filter(b => b.approval && b.approval.grant_mode === "direct").length;
 
   // 4. Suite runtime — the last playwright step's own metered seconds.
   const lastPw = [...steps].reverse().find(s => s.step === "playwright" && s.seconds);
@@ -84,7 +89,7 @@ export function runMetrics({ out, rep, unit = "class" }) {
     first, last, spanMs, span: humanSpan(spanMs),
     toolSeconds, toolTime: humanSeconds(toolSeconds),
     batchCount: batches.length, validatedCount: validated.length, days: days.length,
-    unitsDone, unit, unitLabel: (n) => `${unit}${n === 1 ? "" : (unit === "class" ? "es" : "s")}`, blanket,
+    relayed, direct, unitsDone, unit, unitLabel: (n) => `${unit}${n === 1 ? "" : (unit === "class" ? "es" : "s")}`, blanket,
     suiteSeconds, suiteTime: humanSeconds(suiteSeconds),
     perBatch: validated.length > 1 ? (unitsDone / validated.length) : null,
     perDay: days.length > 1 ? (unitsDone / days.length) : null,
@@ -104,6 +109,11 @@ export function timelineLines(m, esc = (x) => x) {
     L.push(`**Observed throughput:** ${rate}. An observed rate on THIS suite, not a commitment — batch one pays a one-off cost for the shared abstraction layer, so later batches are cheaper.`);
   }
   if (m.blanket) L.push(`**Note:** ${m.blanket} batch${m.blanket === 1 ? "" : "es"} ran under a blanket approval (no human review pause between them). The gate ran on every one.`);
+  if (m.relayed || m.direct) {
+    const parts = [m.direct ? `${m.direct} directly (a human ran the command)` : null,
+                   m.relayed ? `${m.relayed} relayed (the agent recorded the human's reply from chat)` : null].filter(Boolean);
+    L.push(`**Batch approvals:** ${parts.join(", ")}. A relayed approval is the human's decision as reported by the agent; the orchestrator cannot independently witness it, and this report does not claim otherwise.`);
+  }
   return L;
 }
 

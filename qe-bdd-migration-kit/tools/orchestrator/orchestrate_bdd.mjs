@@ -382,10 +382,15 @@ function validate() {
           console.log(`   Step-def methods this batch: ${cur.methods.length}`);
           console.log(`   Gate: PASS ${g.pass} / NEEDS-HUMAN ${g.needsHuman} / BLOCK ${g.block} \u00b7 must-pin ${g.mpFound}/${g.mpTotal} \u00b7 playwright ${p.passed} passed`);
           console.log(``);
-          console.log(`   THE AGENT STOPS HERE. Batch ${next} will be REFUSED (exit 52) until a human runs:`);
-          console.log(`     approve --batch ${next} --next 1            (this batch only)`);
-          console.log(`     approve --batch ${next} --next 10           (a day's worth)`);
-          console.log(`     approve --batch ${next} --all-remaining     (blanket, recorded in the report)`);
+          console.log(`   THE AGENT STOPS HERE AND ASKS. Batch ${next} is REFUSED (exit 52) until consent is on disk.`);
+          console.log(`   Show the human this batch's gate verdicts and Playwright result, ask whether to continue,`);
+          console.log(`   and WAIT for their reply. Do not assume, and do not ask and act in the same turn.`);
+          console.log(``);
+          console.log(`   When they answer, record THEIR words \u2014 not a paraphrase:`);
+          console.log(`     approve --batch ${next} --next 1        --relayed "<what they said>"   (this batch only)`);
+          console.log(`     approve --batch ${next} --next 10       --relayed "<what they said>"   (a day's worth)`);
+          console.log(`     approve --batch ${next} --all-remaining --relayed "<what they said>"   (no further stops)`);
+          console.log(`   A human may also run any of these themselves, without --relayed. The report says which.`);
           if (has("--auto-continue"))
             console.log(`\n   NOTE: --auto-continue no longer skips this. Approval is a human action recorded on\n         disk, not a flag the run can grant itself.`);
           console.log(`\n   This is a CHECKPOINT, not a failure: exit 50 means "batch done, more remain".`);
@@ -690,7 +695,8 @@ function approve() {
   const count = has("--all-remaining") ? null : (parseInt(opt("--next", "1"), 10) || 1);
   if (st.expected && batch !== st.expected)
     console.log(`\n\u26a0  Note: the ledger expects batch ${st.expected} next; you are approving from ${batch}.`);
-  grantApproval({ out: OUT, from: batch, count, note: opt("--note", null), stop: stopGate, orchestrator: "node <KIT>/tools/orchestrator/orchestrate_bdd.mjs" });
+  grantApproval({ out: OUT, from: batch, count, note: opt("--note", null), stop: stopGate,
+                  orchestrator: "node <BDD_KIT>/tools/orchestrator/orchestrate_bdd.mjs", relayed: opt("--relayed", null) });
 }
 
 function usage() {
@@ -709,10 +715,12 @@ function usage() {
   --batch-size <n>     features per batch        --batch <n>   which batch to prepare
   --force-batch        deliberately re-run a batch the ledger says is already done (recorded)
 
-  approve [--batch <n>] [--next <k> | --all-remaining] [--note "<why>"]
-                       HUMAN action. Admits batch n (and the k-1 after it) past the checkpoint.
+  approve [--batch <n>] [--next <k> | --all-remaining] [--note "<why>"] [--relayed "<words>"]
+                       Admits batch n (and the k-1 after it) past the checkpoint.
                        Defaults to the ledger's next expected batch and --next 1.
-                       The AGENT must never run this: it is the consent the checkpoint waits for.
+                       Either a HUMAN runs it directly, or the AGENT runs it with --relayed
+                       "<what the human said>" after asking in chat. The ledger and the run
+                       report record which of the two it was. Never run it without asking.
 `);
 }
 

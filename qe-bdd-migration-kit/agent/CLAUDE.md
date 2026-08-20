@@ -187,17 +187,29 @@ source was one suite; the migration is one suite. Features accumulate; they are 
 remain. Report what was migrated and STOP. This is now MECHANICAL, not a matter of remembering:
 `prepare` refuses the next batch with **exit 52** until a human approval exists on disk.
 
-**You must not run `approve`.** It is the human's consent, and it is the one command in this kit
-reserved for them. Show the batch's gate verdicts and Playwright result, name the command, and wait:
+**ASK IN CHAT, THEN RECORD THE ANSWER.** Show the human this batch's gate verdicts, must-pin
+recovery and Playwright result, tell them what the next batch covers, and ask whether to continue.
+Then **end your turn and wait.** Asking and acting in the same turn is not asking.
+
+When they reply, you run the command yourself with their own words — not a paraphrase, not a
+summary, and never words they did not say:
 ```
-node <KIT>/tools/orchestrator/orchestrate_bdd.mjs approve --batch <next> --next 1          # this batch only
-node <KIT>/tools/orchestrator/orchestrate_bdd.mjs approve --batch <next> --next 10         # e.g. one day's work
-node <KIT>/tools/orchestrator/orchestrate_bdd.mjs approve --batch <next> --all-remaining   # blanket; recorded against every batch
+node <KIT>/tools/orchestrator/orchestrate_bdd.mjs approve --batch <next> --next 1 --relayed "<their reply>"
+node <KIT>/tools/orchestrator/orchestrate_bdd.mjs approve --batch <next> --next 10 --relayed "<their reply>"
+node <KIT>/tools/orchestrator/orchestrate_bdd.mjs approve --batch <next> --all-remaining --relayed "<their reply>"
 ```
-A `--next K` grant is consumed one batch at a time and then the run stops again by itself. Which
-grant admitted each batch is stamped into the ledger and named in the run report, so the hand-off
-shows exactly which batches a human looked at and which ran under a blanket. `--auto-continue` no
-longer bypasses anything and is retained only so older commands do not break.
+If the reply is anything other than a clear yes — a question, a concern, "hold on", silence — it is
+**not** consent. Answer them and ask again. If they decline, stop and say the engagement is paused
+at batch `<next>`; the ledger keeps the resume point.
+
+The human may also run these themselves in a terminal, without `--relayed`. Both are consent; the
+ledger and the run report record **which**, because a relayed approval is the human's decision *as
+reported by you*, and the orchestrator cannot independently witness it. Recording a relay that did
+not happen would put a false attestation in a hand-off document — the single most damaging thing you
+could do to this deliverable.
+
+A `--next K` grant is consumed one batch at a time and then the run stops again by itself.
+`--auto-continue` no longer bypasses anything and is retained only so older commands do not break.
 
 **Batch size can change between sessions — say the number you were told, not yesterday's.** A batch
 is *the next N items the ledger does not yet account for*, so "batches of 3" on Monday and "batches

@@ -84,7 +84,8 @@ export function describeApproval(a) {
   if (!a) return "none";
   const scope = a.count === null ? `all remaining batches from ${a.from}` : `batch(es) ${a.from}\u2013${a.from + a.count - 1}`;
   const left = a.count === null ? "unlimited" : Math.max(0, a.from + a.count - 1 - Math.max(...[a.from - 1, ...(a.consumed || [])]));
-  return `${scope}, granted ${a.granted_at} by ${a.granted_by}${a.count === null ? "" : ` (${left} unused)`}`;
+  const mode = a.grant_mode === "relayed" ? " [relayed via the agent]" : "";
+  return `${scope}, granted ${a.granted_at} by ${a.granted_by}${mode}${a.count === null ? "" : ` (${left} unused)`}`;
 }
 
 /**
@@ -106,13 +107,28 @@ export function requireLedger({ out, stop }) {
   stop(2, `no migration-ledger.json in ${out}.`);
 }
 
-export function grantApproval({ out, from, count, note, stop, orchestrator }) {
+export function grantApproval({ out, from, count, note, stop, orchestrator, relayed }) {
   requireLedger({ out, stop });
   if (typeof from !== "number" || from < 1) stop(2, "approve needs --batch <n> (the next batch to admit); see `status` for which that is.");
   if (count !== null && (!Number.isInteger(count) || count < 1)) stop(2, "approve --next <k> needs a positive whole number of batches.");
-  const a = { from, count, granted_at: new Date().toISOString(), granted_by: who(), note: note || null, consumed: [] };
+  if (relayed !== null && relayed !== undefined && !String(relayed).trim())
+    stop(2, "--relayed needs the human's actual words, quoted. An empty relay records nothing.");
+  const a = {
+    from, count, granted_at: new Date().toISOString(),
+    // WHO the machine says ran the command, and HOW the consent reached it. `direct` means a human
+    // typed this in a terminal. `relayed` means the AGENT ran it after asking in chat, and carries
+    // the human's own words. Both are consent; they are not equally witnessed, so the report says
+    // which. See the honesty note below.
+    granted_by: who(), grant_mode: relayed ? "relayed" : "direct",
+    relayed_words: relayed ? String(relayed).trim() : null,
+    note: note || null, consumed: [],
+  };
   writeApproval(out, a);
   console.log(`\n\u2713 Approval recorded: ${describeApproval(a)}`);
+  if (relayed) {
+    console.log(`  Mode: RELAYED \u2014 recorded from the human's reply in chat: "${a.relayed_words}"`);
+    console.log(`  The run report names this as relayed, not directly witnessed.`);
+  }
   if (count === null) {
     console.log(`  NOTE  This is a BLANKET approval — every remaining batch will be admitted without`);
     console.log(`        another stop. It is recorded against each batch in the ledger and named in the`);
@@ -188,12 +204,14 @@ export function admitBatch({ out, requested, batching, force, stop, orchestrator
     console.error(`   Current approval: ${describeApproval(a)}`);
     console.error(``);
     console.error(`   Batch ${st.last.batch} finished and was gated. A human decides whether to continue.`);
-    console.error(`   THE AGENT MUST NOT RUN THE COMMAND BELOW. Stop here, show the human batch ${st.last.batch}'s`);
-    console.error(`   gate verdicts and Playwright result, and wait for them to run it themselves:`);
+    console.error(`   ASK THE HUMAN FIRST. Show them batch ${st.last.batch}'s gate verdicts and Playwright result,`);
+    console.error(`   ask whether to continue, and WAIT for their reply \u2014 do not ask and act in the same turn.`);
+    console.error(`   Then record THEIR words, not a paraphrase:`);
     console.error(``);
-    console.error(`     ${orchestrator} approve --batch ${n} --next 1     (this batch only)`);
-    console.error(`     ${orchestrator} approve --batch ${n} --next 10    (the next ten, e.g. one day's work)`);
-    console.error(`     ${orchestrator} approve --batch ${n} --all-remaining   (blanket \u2014 no further stops)`);
+    console.error(`     ${orchestrator} approve --batch ${n} --next 1 --relayed "<what they said>"`);
+    console.error(`     ${orchestrator} approve --batch ${n} --next 10 --relayed "<what they said>"`);
+    console.error(`     ${orchestrator} approve --batch ${n} --all-remaining --relayed "<what they said>"`);
+    console.error(`   A human may also run these directly, without --relayed. The report names which it was.`);
     console.error(``);
     stop(52, `no approval covers batch ${n}.`);
   }
@@ -211,7 +229,9 @@ export function stampLedgerApproval(out, batch, a) {
   const e = [...led.batches].reverse().find(b => b.batch === batch);
   if (!e) return;
   e.approval = a
-    ? { mode: a.count === null ? "all-remaining" : `next-${a.count}`, granted_at: a.granted_at, granted_by: a.granted_by, note: a.note || undefined }
+    ? { mode: a.count === null ? "all-remaining" : `next-${a.count}`, granted_at: a.granted_at,
+        granted_by: a.granted_by, grant_mode: a.grant_mode || "direct",
+        relayed_words: a.relayed_words || undefined, note: a.note || undefined }
     : { mode: "first-batch" };
   fs.writeFileSync(p, JSON.stringify(led, null, 2));
 }
