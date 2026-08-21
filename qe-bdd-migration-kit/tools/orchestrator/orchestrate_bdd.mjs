@@ -15,7 +15,7 @@
  * sequencing is duplicated.
  *
  * Exit codes: 0 ok · 2 usage/bad --suite · 11 prereq missing · 12 classpath failed ·
- *   15 UNBOUND/AMBIGUOUS steps · 20 gate BLOCK · 30 bddgen/tsc · 40 playwright ·
+ *   15 UNBOUND/AMBIGUOUS steps · 20 gate BLOCK · 21 report integrity · 30 bddgen/tsc · 40 playwright ·
  *   50 batch checkpoint · 51 out-of-order batch · 52 batch approval required.
  */
 import { execSync, spawnSync } from "child_process";
@@ -93,6 +93,7 @@ function sharedModule(file) {
 const { admitBatch, grantApproval, stampLedgerApproval, readApproval, describeApproval, ledgerState, covers, requireLedger } =
   await import(sharedModule("batch-admission.mjs"));
 const { runMetrics, timelineLines, cyclesByBatch, cycleReasonLookup } = await import(sharedModule("run-metrics.mjs"));
+const { integrityFailures, noFixesLine, keyFixLine } = await import(sharedModule("report-integrity.mjs"));
 const { extractorJarState, mavenFailureDiagnosis, supersededSteps } = await import(sharedModule("extractor-jar.mjs"));
 
 const F = {
@@ -502,6 +503,21 @@ function report() {
   const batch    = rd(path.join(F.packs(), "batch.json"), null);
   const featuresJson = rd(F.features(), []);      // VERIFY shape — see note below
 
+  // REPORT INTEGRITY — refuse to emit a report that would mislead its reader. Both conditions are
+  // evidence-based: a fail->recover cycle with nothing in fixes.json, and a headline claim with no
+  // attestation behind it. A clean run triggers neither.
+  {
+    const problems = integrityFailures({ steps: rep.steps, fixes, notes, out: OUT });
+    if (problems.length && !has("--force-report")) {
+      console.error(`\n\u26d4 REPORT REFUSED \u2014 it would state something the record does not support.\n`);
+      problems.forEach((t, i) => console.error(`   ${i + 1}. ${t}\n`));
+      console.error(`   Write the missing file(s), then re-run report. This is a checkpoint, not a failure:`);
+      console.error(`   the run itself is unaffected and nothing needs re-migrating.`);
+      console.error(`   --force-report emits anyway; the omission then travels to whoever reads it.`);
+      stopGate(21, `report integrity: ${problems.length} unmet condition(s).`);
+    }
+  }
+
   const PWDIR = CFG.pw || PW || "";
   const PEND = (what) => `_— agent note pending (${what}) —_`;
   // Escape HTML-significant chars in AGENT-supplied free text so tags like <a>/<frameset> render
@@ -543,7 +559,7 @@ function report() {
   L.push(`**Binding:** ${bind.bound ?? "?"} bound · ${bind.unbound ?? "?"} unbound · ${bind.ambiguous ?? "?"} ambiguous · ${bind.unused_definitions ?? "?"} dead glue`);
   if (gate) { L.push(`**Must-pin recovery:** **${gate.mpFound}/${gate.mpTotal}**`); L.push(`**Gate:** ${gate.pass} PASS · ${gate.needsHuman} NEEDS-HUMAN · ${gate.block} BLOCK`); }
   if (pwRun) L.push(`**Playwright:** ${pwRun.passed}/${pwRun.passed + pwRun.failed} passing`);
-  L.push(`**Key fix:** ${notes.keyFix ? esc(notes.keyFix) : PEND("header key-fix summary")}\n`);
+  L.push(`**Key fix:** ${keyFixLine(notes, rep.steps, esc, PEND)}\n`);
   L.push(`> **How to read this report.** Did every check the source made survive into the target? **Must-pin recovery ${gate ? gate.mpFound + "/" + gate.mpTotal : "X/Y"} with ${gate ? gate.block : 0} BLOCK is that answer.** NEEDS-HUMAN items are faithful translations the gate could not mechanically *score*, each explained in §4. The \`.feature\` files carry over verbatim — business intent is copied, not re-derived.`);
   L.push("\n---\n");
 
@@ -607,7 +623,7 @@ function report() {
     L.push(`No assertion — and no \`.feature\` file — was altered${violation ? " except where flagged" : ""}.\n`);
     L.push(`| # | File | Change | Cause (verified) | Assertions |`); L.push(`|---|---|---|---|---|`);
     fixes.forEach((f, i) => L.push(`| ${i + 1} | \`${f.file ? esc(f.file) : "?"}\` | ${f.change ? esc(f.change) : "?"} | ${f.cause ? esc(f.cause) : "?"}${f.evidence ? " — " + esc(f.evidence) : ""} | ${f.assertionsTouched ? "**TOUCHED ⚠**" : "untouched"} |`));
-  } else L.push(`None recorded.${(rep.steps || []).some(s => s.step === "playwright" && s.status === "FAILED") ? " _(A Playwright cycle failed then recovered — if a fix was applied it should be in fixes.json.)_" : ""}`);
+  } else L.push(noFixesLine(rep.steps));
   L.push("\n---\n");
 
   L.push(`## 6. Cycle history\n`);

@@ -247,6 +247,16 @@ always Maven Central behind a TLS-inspecting proxy — the existing jar is used 
 recorded as `using cached extractor`, not `FAILED`. The run is valid; say so if asked. Only a
 MISSING jar with a failed build is fatal, because there is nothing to fall back on.
 
+**`report` REFUSES to emit in two cases (exit 21), both evidence-based.** (a) A Playwright run
+failed and a later run in the same batch passed, but `work/fixes.json` is absent or empty — something
+was changed to make those tests pass and the hand-off would not say what. If the recovery needed no
+code change at all (a flake, a transient network failure), record exactly that as one entry rather
+than leaving the file empty. (b) `work/notes.json` carries no attestation — the report's headline is
+"all intent preserved", and that claim is not printed unattested. Neither fires on a clean run: when
+nothing failed there is no fix to record, and the report says "no fixes were needed" rather than
+pretending a note is missing. `--force-report` overrides, and the omission then travels to whoever
+reads the report.
+
 **`work/notes.json` survives across sessions — ADD to it, never rewrite it.** A resumed session that
 rewrites the file drops earlier batches' notes. Key `cycleReasons` by batch and cycle (`"3.1"`,
 `"3.2"`) rather than using a flat array: the report matches keys exactly, and a flat array whose
