@@ -61,8 +61,19 @@ halves merged. Other useful flags: `--into <dir>` puts the migration somewhere o
 `--no-scaffold` skips the npm install if you want to wire the Playwright project yourself.
 `--help` lists them all.
 
-Then open the migration folder in that agent and say **"Migrate the suite."** — or
-*"Migrate the suite in batches of 5 features"* if you want to review as it goes.
+Then open the migration folder in that agent and say **"Migrate the suite."**
+
+Or, for anything bigger than a sitting's worth of review, **"Migrate the suite in batches of
+5 features."** Each batch is migrated, gated and run, and then **the run stops and asks you**
+before the next one — and the next batch is refused by the tool until your answer is on disk,
+so the pause is a mechanism rather than something the agent has to remember. Say *"approved"*
+for one batch, *"approve the next 10"* for a session's worth, or *"approve the rest"* to run
+to the end. Stop mid-engagement and the ledger holds the resume point: open a fresh session
+next week, say the same sentence, and it picks up where it left off — at whatever batch size
+you ask for this time.
+
+Each kit's README has the full walkthrough, including every situation you are likely to hit
+(**Step 3b — One go, or in batches?**).
 
 Full walkthroughs, batching, the four hard-stops, and the honest limitations are in each
 kit's README.

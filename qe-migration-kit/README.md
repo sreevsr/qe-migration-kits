@@ -139,6 +139,60 @@ for Claude Code — and the tools, the rulebook, and the gate are identical in a
 (There's also a manual CLI path with explicit flags — see Part 3 if you'd rather drive the
 phases yourself.)
 
+### Step 3b — One go, or in batches?
+
+You never type batch flags. You say a sentence; the tools work out the rest and the ledger
+remembers. There are only two shapes.
+
+**All at once.** *"Migrate the suite."* Right for a suite you can review in one sitting —
+roughly up to a few dozen classs. No batching means no ledger, no checkpoints, and no
+drift check: one pass, one report.
+
+**In batches.** *"Migrate the suite in batches of 5 classs."* Right for anything bigger, and
+for a first engagement with a customer where you want eyes on the early output. A batch is
+migrated, gated and run; then **the run stops and asks you** before the next one starts.
+
+The stop is not a reminder the agent might forget — the next batch is **refused by the tool**
+until your approval is on disk (`exit 52`). When it asks, three answers are useful:
+
+| You say | What it does |
+|---|---|
+| *"approved"* / *"go ahead"* | that batch only; it stops again after it |
+| *"approve the next 10"* | ten batches, then it stops again |
+| *"approve the rest"* | no further stops — recorded as a blanket in the report |
+
+The agent records your answer in your own words and the report says whether an approval was
+**relayed** (the agent recorded what you said in chat) or **direct** (you ran `approve` in a
+terminal yourself). You can always do the latter if you want the stronger record:
+`node <KIT>\tools\orchestrator\orchestrate.mjs approve --batch <n> --next 1`.
+
+Anything that isn't a clear yes — a question, *"hold on"*, a concern — is **not** consent.
+The agent answers you and asks again.
+
+#### Situations you will actually hit
+
+| Situation | What to do | What happens |
+|---|---|---|
+| **End of the day, mid-engagement** | close the editor | nothing to save. The ledger holds the resume point |
+| **Next morning, new session** | say the same sentence again | the agent reads the ledger, shows you where it stopped, and asks before continuing. It does **not** start from batch 1 |
+| **You want a different size today** | *"…in batches of 3"* after yesterday's 5 | fine. A batch is *the next N not yet migrated*, so sizes compose — no gap, nothing done twice |
+| **You want to know where things stand** | *"where are we?"* | the agent reads the ledger: classs done, classs left, whether the next batch is approved |
+| **You don't want to be asked again** | *"approve the rest"* | it runs to the end. The gate still runs on every batch — a blanket waives your **review**, never the check |
+| **You want to stop for good** | say no | the engagement pauses at that batch; the ledger keeps the point. Nothing is rolled back |
+| **A test fails** | nothing — read what it says | the agent may fix it only if the cause is verified, the fix changes *how* the test interacts, and no assertion is touched. Anything else stops (§5) |
+| **The gate BLOCKs** | decide | a must-pin oracle was lost. The agent proposes; you decide. It must not edit until you say so |
+| **The source suite changed mid-engagement** | re-plan, or accept knowingly | the ledger fingerprints the class list and stops (`exit 3`) — the scope has moved under you |
+| **You ask for a batch already done** | take the resume point it offers | refused before any work (`exit 51`). This is the classic new-session mistake — a fresh chat re-inferring "batch 1" on day four |
+| **You genuinely want to redo one** | `--force-batch` | allowed, and recorded in the ledger as deliberate |
+| **Everything is migrated** | read the report | "engagement complete — nothing to prepare" |
+
+#### Two things not to do
+
+- **Don't paste paths back into commands.** `init` validated them into `migration.json`;
+  a retyped path silently overrides a checked one.
+- **Don't tell the agent which batch number to run.** It reads that from the ledger. Telling
+  it is how a day-four session gets talked into re-migrating day one.
+
 ### Step 4 — Read the result
 
 Three things tell you it worked:
