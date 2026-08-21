@@ -292,3 +292,98 @@ never runs. The pack shows the whole source class for context but lists the live
 step table; anything under "DEAD methods — DO NOT translate" is excluded on purpose and must not
 be migrated. Translating dead glue re-imports code the source itself never exercises.
 -->
+
+<!-- rule: shadow-dom -->
+- **Shadow DOM:** a Selenium `executeScript("return arguments[0].shadowRoot")` hop followed by
+  `findElement` collapses to a plain nested locator — `host.locator(css)`. Playwright's engine
+  pierces OPEN shadow roots for CSS selectors natively. Do not port the JS hop, and do not reach for
+  `evaluateHandle`. A CLOSED shadow root is not reachable by either tool: if the source used one, say
+  so as a finding rather than inventing a workaround. XPath does NOT pierce shadow roots — an
+  `By.xpath` aimed inside one must become CSS.
+<!-- rationale:
+Verified against a real suite (Aug 2026): BasePage.getShadowElement's JS hop translated to
+`shadowHost.locator(cssSelector)` and the whole abstraction gated clean. This was previously left to
+the agent to improvise each time; improvisation happened to be right, which is exactly when a rule
+is cheap to write and expensive to keep deferring. The XPath caveat matters because Selenium suites
+that reached into shadow DOM often did so with XPath from outside, which silently matches nothing.
+-->
+
+<!-- rule: actionability -->
+- **Actionability failures (`intercepts pointer events`, `element is not visible`, timeouts on
+  click/hover):** translate FAITHFULLY FIRST — never pre-emptively add `{ force: true }`. When the
+  run fails, read the Playwright call log. If it says another element intercepts pointer events AND
+  the source used an API that does no hit-testing (`Actions.moveToElement`, `Actions.click`,
+  `executeScript("arguments[0].click()")`), then Playwright is enforcing a precondition Selenium
+  never had, and `{ force: true }` (or `.evaluate(el => el.click())` for a JS click) restores the
+  source's semantics. Record it as a HARD-STOP 3 interaction fix. If the source used an ordinary
+  `element.click()`, do NOT force it: Selenium would have failed too, and forcing hides a real defect.
+<!-- rationale:
+Observed three times. Most recently (Aug 2026) `hover()` timed out for 30s on an element deliberately
+covered by an overlay, where the source used `Actions.moveToElement`, which dispatches a mouse move
+to coordinates with no hit-testing. The distinction in the last sentence is the whole rule: forcing
+is faithful only when the source ALSO bypassed hit-testing. Otherwise it converts a genuine
+interaction bug into a green test — the exact outcome the gate cannot see, because the gate scores
+intent, not interaction. A suite that hovers and JS-clicks a covered element is worth reporting as a
+finding too: it validates the DOM handler, not a path a user could reach.
+-->
+
+<!-- rule: strict-mode -->
+- **Strict-mode violations (`resolved to N elements`):** find out WHY the source matched one element
+  and the translation matches several, and encode that difference. Do NOT append `.first()` — it
+  picks whichever element happens to come first in DOM order and the test then passes for the wrong
+  reason. Common cause: `By.linkText`/`By.partialLinkText` match on VISIBLE TEXT, whereas
+  `getByRole('link', { name })` matches on ACCESSIBLE NAME, so an image link and a text link sharing
+  an accessible name both match. Use a text-based selector (`a:text-is("…")`, or an XPath on text)
+  to reproduce the source's semantics.
+<!-- rationale:
+A real suite wrapped each product in an image link plus a title link with the same accessible name.
+`.first()` made the suite green and hid an order-dependent bug: the Selenium original matched link
+TEXT, and the image link has none. The gate saw nothing wrong, correctly — nothing WAS wrong about
+the intent; the interaction was wrong, and only the Playwright run could catch it, and only because
+it failed. This is the clearest case in the kit of why "green" is not the goal.
+-->
+
+<!-- rule: frames-windows -->
+- **Frames and windows:** `<frameset>`/`<frame>` is NOT `<iframe>` — keep frame selectors
+  tag-agnostic (`[name='source']`, never `iframe[name='source']`), because a legacy frameset page
+  matches zero iframes. `driver.switchTo().frame(x)` has no Playwright equivalent as *state*:
+  Playwright has no implicit frame context, so a page object that relied on switchTo must track the
+  current `FrameLocator` explicitly (`frameLocator(sel)`, cleared on navigation) — or the frame
+  switch must be inlined at each use. Window handles map the same way: `getWindowHandles()` polling
+  becomes `context.pages()` plus `context.waitForEvent("page")` for a tab that has not opened yet,
+  and the "active window" becomes an explicit field.
+<!-- rationale:
+The frameset trap has now appeared in three separate runs, with three DIFFERENT faithful fixes
+(a corrected selector, `page.frame({name})`, `frameLocator([name=...])`) — which is the contract
+working: it constrains WHAT is preserved, not HOW. The deeper point is the second sentence:
+Selenium's driver carries implicit frame and window state that Playwright simply does not have, so
+a faithful translation has to make that state explicit somewhere. Leaving this to improvisation
+produced a different shape every time; naming both options makes the choice deliberate.
+-->
+
+<!-- rule: data-files -->
+- **Spreadsheet and CSV test data:** SheetJS is CommonJS — under ESM (`"type": "module"`) use
+  `import XLSX from "xlsx"`, not `import * as XLSX`, or every call is `undefined at runtime`.
+  Read the workbook the source actually ships; do not regenerate or "clean" it — it is evidence of
+  what the suite tested. If a spec-compliant reader sees zero worksheets in a workbook Apache POI
+  read happily, suspect ZIP entry names stored with backslashes (POI tolerates it; OOXML requires
+  forward slashes) and normalise ON READ.
+<!-- rationale:
+Both halves cost real debugging time. The CJS import failure surfaces as a confusing
+`XLSX.readFile is not a function` rather than a module error. The backslash quirk made a customer's
+workbook appear empty to every JS reader while the Java suite ran fine — rewriting the workbook
+would have destroyed the evidence of what was being tested.
+-->
+
+<!-- rule: dialogs -->
+- **Native dialogs:** Selenium's `driver.switchTo().alert()` is a POLL — the dialog is already open
+  and you accept or dismiss it afterwards. Playwright's `page.on("dialog", …)` is a HANDLER that must
+  be registered BEFORE the action that triggers it, and an unhandled dialog is auto-dismissed, so a
+  faithful translation registers the handler first and then performs the click. Assert on
+  `dialog.message()` where the source asserted on `alert.getText()`; the assertion itself is
+  unchanged.
+<!-- rationale:
+Same shape as the new-tab case: Selenium polls after the fact, Playwright observes concurrently.
+Translating the ORDER literally (click, then handle) silently loses the dialog and the assertion
+never runs — a lost oracle that no static check catches because the expect() is present in the code.
+-->

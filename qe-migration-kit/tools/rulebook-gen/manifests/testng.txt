@@ -5,6 +5,12 @@ structure
 locators
 waits
 actions
+shadow-dom
+frames-windows
+actionability
+strict-mode
+dialogs
+data-files
 assertions
 data-providers
 api-setup

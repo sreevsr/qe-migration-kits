@@ -172,6 +172,12 @@ always Maven Central behind a TLS-inspecting proxy — the existing jar is used 
 recorded as `using cached extractor`, not `FAILED`. The run is valid; say so if asked. Only a
 MISSING jar with a failed build is fatal, because there is nothing to fall back on.
 
+**After an engagement, harvest.** Recurring interaction fixes belong in the rulebook, not in each
+run's `fixes.json`. `python <KIT>/tools/check_fix_harvest.py <WORK>` sorts this run's fixes into
+"already covered by a rule" and "novel". Anything novel that a SECOND engagement also hits is a rule
+worth writing — one instance is an incident, and a rulebook that grows on every incident becomes
+noise nobody reads. This is why a suite migrated later costs less than the first one.
+
 **`report` REFUSES to emit in two cases (exit 21), both evidence-based.** (a) A Playwright run
 failed and a later run in the same batch passed, but `work/fixes.json` is absent or empty — something
 was changed to make those tests pass and the hand-off would not say what. If the recovery needed no

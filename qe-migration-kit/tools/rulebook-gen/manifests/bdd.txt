@@ -10,6 +10,12 @@ structure
 locators
 waits
 actions
+shadow-dom
+frames-windows
+actionability
+strict-mode
+dialogs
+data-files
 assertions
 params
 dead-methods
