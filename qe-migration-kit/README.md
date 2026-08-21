@@ -86,8 +86,15 @@ terminal that was already open.
 ### Step 2 — Set it up (one command, once per suite)
 
 ```
-node <KIT>\tools\orchestrator\init.mjs --suite "C:\path\to\your-suite"
+node <KIT>\tools\orchestrator\init.mjs --suite "C:\path\to\your-suite" --editor claude
 ```
+
+`--editor` picks which instruction file lands in the migration folder: `claude` writes
+`CLAUDE.md` + `.claude/skills/` (Claude Code reads two files), `cursor` writes
+`.cursor/rules`, `copilot` writes `.github/copilot-instructions.md` (both read one file,
+so their drop-ins carry the manual and the translation contract merged). `--into <dir>`
+puts the migration somewhere other than `<suite>-migration`; `--no-scaffold` skips the
+npm install; `--help` lists the rest.
 
 That's the whole setup — you never build the kit's tools by hand. `init` checks your
 prerequisites, reads the suite and works out whether it's TestNG or BDD, creates the
@@ -213,12 +220,23 @@ and the report reads "migrated N of M; skipped K [reasons]."
   each prepare); the ledger is the *history*.
 - `status --out <WORK>` prints the whole engagement and a literal
   `RESUME HERE: prepare --batch K`.
-- **Drift (exit 3):** batches are slices of the *sorted* class list. If the suite gains
-  or loses a class mid-engagement the engagement scope moves — the ledger still names
-  some classes and silently skip others. The ledger fingerprints the list and refuses
-  to continue. `--accept-drift` overrides knowingly (and is recorded).
-- **Batch checkpoint (exit 50):** a green batch with more remaining stops for a human.
-  Not a failure. `--auto-continue` chains unattended.
+- **A batch is the next N classes the ledger does not yet account for** — not a slice of
+  the sorted list. So the size is yours to choose afresh each session: "batches of 3" on
+  Monday and "batches of 5" on Tuesday compose without gaps or repeats. A "batch K of T"
+  total is a projection at the current size and moves if you change it; progress is
+  reported as classes done / remaining.
+- **Drift (exit 3):** the ledger fingerprints the class list. A changed list can no longer
+  cause a silent skip, but the engagement's SCOPE has moved — a renamed or re-added class
+  counts as unmigrated and is translated again, and the ledger still names classes that may
+  no longer exist. `--accept-drift` overrides knowingly (and is recorded).
+- **Batch checkpoint (exit 50) and approval (exit 52):** a green batch with more remaining
+  stops for a human, and the next `prepare` is **refused** until an approval exists on disk.
+  The agent asks in chat and records your answer with
+  `approve --batch N --next 1 --relayed "<your words>"`, or you run `approve` yourself in a
+  terminal. `--next K` covers K batches; `--all-remaining` is a blanket. The ledger and the
+  run report record which batches were approved directly and which were relayed.
+- **Out-of-order batch (exit 51):** `prepare` refuses a batch the ledger does not expect —
+  the classic new-session mistake, where a fresh chat re-infers `--batch 1` on day four.
 - Each prepare clears the previous batch's packs, so `migration-packs/` always matches
   its INDEX.
 - **No `--batch-size` = no batching:** no ledger, no checkpoint, no drift check — the
@@ -254,6 +272,8 @@ assertion.
    same defect, lower severity.
 3. **Playwright test failure** — default STOP, with one narrow exception (below).
 4. **Batch checkpoint** (batched runs only, exit 50) — a green batch with more remaining.
+   The next `prepare` is **refused (exit 52)** until an approval exists on disk, so the
+   pause is a mechanism rather than an instruction the agent has to remember 40 batches in.
 
 Everything else — setup, scaffolding, slicing, translating packs that pass the gate,
 and mechanical fixes like a tsconfig tweak — runs on its own and is reported.
@@ -382,3 +402,39 @@ is reported as-is — and never sets the flag unconditionally, because an unknow
 **Never** work around it with `strict-ssl false` or `NODE_TLS_REJECT_UNAUTHORIZED=0` —
 those disable verification entirely instead of trusting the right certificate. The agent
 manuals carry the same rule for the Playwright browser download.
+
+
+### The report will refuse to lie for you
+
+`report` stops (exit 21) in two cases, both read off the run record rather than guessed:
+
+- a Playwright run **failed** and a later run in the same batch **passed**, but
+  `work/fixes.json` is absent or empty. Something was changed to make those tests pass and
+  the hand-off would not say what. A recovery that needed no code change at all — a flake,
+  a transient network failure — is recorded as one entry saying exactly that.
+- `work/notes.json` carries no attestation. "COMPLETE — all intent preserved" is the first
+  thing a customer reads; it is not printed unattested.
+
+Neither fires on a clean run: when nothing failed there is no fix to record, and the report
+says *"No fixes were needed"* rather than implying the agent forgot something.
+`--force-report` overrides, and the omission then travels to whoever reads the report.
+
+### Recurring fixes become rules
+
+A fix the agent has to rediscover on every suite is a cost you pay repeatedly; a fix in the
+rulebook is one the next suite hits pre-solved. Six patterns are already there — pointer
+interception, strict-mode collisions, framesets and window handles, shadow DOM, spreadsheet
+readers, native dialogs. Each fires on a **specific failure signature after a faithful
+translation**; none licenses a pre-emptive workaround, because a rule that made things green
+faster would hide the interaction bugs the gate cannot see.
+
+After an engagement, run:
+
+```
+python <TESTNG-KIT>\tools\check_fix_harvest.py <WORK>
+```
+
+It sorts this run's fixes into *covered by an existing rule* and *novel*. A novel signature
+that a **second** engagement also hits is worth adding to
+`tools/rulebook-gen/rules/rules.md` and both manifests, then regenerating. One instance is
+an incident — a rulebook that grows on every incident becomes noise nobody reads.

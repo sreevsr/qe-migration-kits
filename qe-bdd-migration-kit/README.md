@@ -83,8 +83,15 @@ on its own (you can point it explicitly with `--testng-kit` if needed).
 ### Step 2 — Set it up (one command, once per suite)
 
 ```
-node <TESTNG-KIT>\tools\orchestrator\init.mjs --suite "C:\path\to\your-cucumber-suite"
+node <TESTNG-KIT>\tools\orchestrator\init.mjs --suite "C:\path\to\your-cucumber-suite" --editor claude
 ```
+
+`--editor` picks which instruction file lands in the migration folder: `claude` writes
+`CLAUDE.md` + `.claude/skills/` (Claude Code reads two files), `cursor` writes
+`.cursor/rules`, `copilot` writes `.github/copilot-instructions.md` (both read one file,
+so their drop-ins carry the manual and the translation contract merged). `--into <dir>`
+puts the migration somewhere other than `<suite>-migration`; `--no-scaffold` skips the
+npm install; `--help` lists the rest.
 
 **Note the path: `init.mjs` lives in the *TestNG* kit, not this one.** It's the single
 entry point for both kits — it reads the suite, detects that it's BDD, and wires up the
@@ -186,6 +193,12 @@ prepare ... --batch-size 10 --batch 1          # then --batch 2, 3 ...
         ... --skip-features-file skip.txt       # one per line:  legacy.feature  # retired at source
 ```
 
+**A batch is the next N features the ledger does not yet account for**, not a slice of the
+sorted list — so the size is yours to choose afresh each session. "Batches of 3" on Monday
+and "batches of 5" on Tuesday compose without gaps or repeats; Tuesday's first batch starts
+at the next unmigrated feature. A "batch K of T" total is a projection at the current size
+and moves if you change it, so progress is reported as features done / remaining.
+
 **Tracking is per METHOD, not per class.** One step class often serves many features with
 different method subsets — on the validation suite, `UITestSteps` serves all four features
 (one method for the frames feature, seven for the web-form one). "Class already migrated,
@@ -199,11 +212,53 @@ skip it" would leave the web-form's six extra steps UNDEFINED. So a later batch 
   `in_scope + already_migrated` — every batch re-verifies everything migrated so far, so a
   later batch that breaks an earlier feature's step is a **BLOCK**.
 - **Ledger, resume, drift, checkpoint** — as the TestNG kit, but fingerprinting the
-  *feature* list. `status --out <WORK>` prints `RESUME HERE: prepare --batch K`.
+  *feature* list. `status` prints the resume point and whether the next batch is approved,
+  and it is the FIRST thing to run in any session where a ledger already exists.
+- **Approval (exit 52).** After a checkpoint the next `prepare` is refused until an approval
+  exists on disk. The agent shows you the batch's gate verdicts and Playwright result, asks,
+  and records your answer with `approve --batch N --next 1 --relayed "<your words>"`; or you
+  run `approve` yourself in a terminal. `--next K` covers K batches, `--all-remaining` is a
+  blanket, and the run report says which batches were approved directly and which relayed.
+- **Out-of-order batch (exit 51)** — `prepare` refuses a batch the ledger does not expect.
 - **Dead glue** = referenced by *no* feature in the whole suite — computed from all
   records, never from one batch's slice (or an earlier batch's migrated class would read as
   "dead" in a later one).
 - **No `--batch-size` = no batching** — the full-suite path is unchanged.
+
+### The report will refuse to lie for you
+
+`report` stops (exit 21) in two cases, both read off the run record rather than guessed:
+
+- a Playwright run **failed** and a later run in the same batch **passed**, but
+  `work/fixes.json` is absent or empty. Something was changed to make those tests pass and
+  the hand-off would not say what. A recovery that needed no code change at all — a flake,
+  a transient network failure — is recorded as one entry saying exactly that.
+- `work/notes.json` carries no attestation. "COMPLETE — all intent preserved" is the first
+  thing a customer reads; it is not printed unattested.
+
+Neither fires on a clean run: when nothing failed there is no fix to record, and the report
+says *"No fixes were needed"* rather than implying the agent forgot something.
+`--force-report` overrides, and the omission then travels to whoever reads the report.
+
+### Recurring fixes become rules
+
+A fix the agent has to rediscover on every suite is a cost you pay repeatedly; a fix in the
+rulebook is one the next suite hits pre-solved. Six patterns are already there — pointer
+interception, strict-mode collisions, framesets and window handles, shadow DOM, spreadsheet
+readers, native dialogs. Each fires on a **specific failure signature after a faithful
+translation**; none licenses a pre-emptive workaround, because a rule that made things green
+faster would hide the interaction bugs the gate cannot see.
+
+After an engagement, run:
+
+```
+python <TESTNG-KIT>\tools\check_fix_harvest.py <WORK>
+```
+
+It sorts this run's fixes into *covered by an existing rule* and *novel*. A novel signature
+that a **second** engagement also hits is worth adding to
+`tools/rulebook-gen/rules/rules.md` and both manifests, then regenerating. One instance is
+an incident — a rulebook that grows on every incident becomes noise nobody reads.
 
 ### Validated on
 

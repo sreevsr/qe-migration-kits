@@ -39,13 +39,33 @@ You're done when three numbers line up: **must-pin recovery X/X**, **0 BLOCK**, 
 Everything runs through one command in the TestNG kit:
 
 ```
-node qe-migration-kit/tools/orchestrator/init.mjs --suite "C:\path\to\your-suite"
+node qe-migration-kit/tools/orchestrator/init.mjs --suite "C:\path\to\your-suite" --editor claude
 ```
 
 `init` detects whether the suite is TestNG or BDD, wires up the right kit, scaffolds the
 Playwright project, and writes a `migration.json` the tools read — so the agent's whole
-job becomes the prompt *"Migrate the suite."* Full walkthroughs, batching, the four
-hard-stops, and the honest limitations are in each kit's README.
+job becomes the prompt *"Migrate the suite."*
+
+**Pick your agent with `--editor`** — it decides which instruction file lands in the
+migration folder, and they are not interchangeable:
+
+| Agent | Flag | What init drops in |
+|---|---|---|
+| Claude Code | `--editor claude` | `CLAUDE.md` + `.claude/skills/` (two files: manual + translation contract) |
+| Cursor | `--editor cursor` | `.cursor/rules` (one file — manual and contract merged) |
+| GitHub Copilot | `--editor copilot` | `.github/copilot-instructions.md` (one file — manual and contract merged) |
+
+Claude Code reads two files; Cursor and Copilot read one, so their drop-ins carry both
+halves merged. Other useful flags: `--into <dir>` puts the migration somewhere other than
+`<suite>-migration` (use it to keep a second engagement on the same suite separate), and
+`--no-scaffold` skips the npm install if you want to wire the Playwright project yourself.
+`--help` lists them all.
+
+Then open the migration folder in that agent and say **"Migrate the suite."** — or
+*"Migrate the suite in batches of 5 features"* if you want to review as it goes.
+
+Full walkthroughs, batching, the four hard-stops, and the honest limitations are in each
+kit's README.
 
 ## Prerequisites
 
@@ -75,9 +95,20 @@ rulebooks embed `CLAUDE.md` verbatim. Verify sync at any time with `gen.mjs chec
 
 ### Enforcement (contributors only)
 
-If you edit the rules and commit them, two guards keep the generated rulebooks in sync with the
-source. A local pre-commit hook and a CI job (`.github/workflows/rulebook-check.yml`) both run the
-two `check` commands and fail on any drift. Install the hook once per clone:
+If you edit the rules and commit them, a set of guards keeps the generated rulebooks and the agent
+manuals honest. A local pre-commit hook and a CI job (`.github/workflows/rulebook-check.yml`) run
+all of them and fail on any drift:
+
+| Check | What it catches |
+|---|---|
+| `gen.mjs check testng` / `check bdd` | a generated rulebook hand-edited or left un-regenerated |
+| `check_dropins.py` | a Cursor/Copilot drop-in missing the translation contract half |
+| `check_manual_flags.py` | a manual naming a `--flag` no tool reads, or an `exit N` no orchestrator emits |
+| `check_shared_copies.py` | the two copies of a shared module drifting apart |
+| `node --check` | any orchestrator or shared module that no longer parses |
+
+These exist because every defect this project has shipped was a value computed correctly and
+*documented* wrongly — nothing crashed, everything looked green. Install the hook once per clone:
 
 ```
 git config core.hooksPath tools/hooks
