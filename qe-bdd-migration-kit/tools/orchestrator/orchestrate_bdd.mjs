@@ -92,7 +92,7 @@ function sharedModule(file) {
 }
 const { admitBatch, grantApproval, stampLedgerApproval, readApproval, describeApproval, ledgerState, covers, requireLedger } =
   await import(sharedModule("batch-admission.mjs"));
-const { runMetrics, timelineLines, cyclesByBatch } = await import(sharedModule("run-metrics.mjs"));
+const { runMetrics, timelineLines, cyclesByBatch, cycleReasonLookup } = await import(sharedModule("run-metrics.mjs"));
 const { extractorJarState, mavenFailureDiagnosis, supersededSteps } = await import(sharedModule("extractor-jar.mjs"));
 
 const F = {
@@ -429,8 +429,16 @@ function status() {
         // The resume point above is now ENFORCED, not advisory — prepare refuses anything else.
         const appr = readApproval(OUT);
         console.log(`Approval on file: ${describeApproval(appr)}`);
-        if (next <= last.total_batches && next > 1 && !covers(appr, next))
-          console.log(`  \u21b3 batch ${next} is NOT approved. A human must run:  approve --batch ${next} --next 1`);
+        if (next <= last.total_batches && next > 1 && !covers(appr, next)) {
+          // The nudge exists because a resumed session's opening instruction ("migrate this suite in
+          // batches of N") is a TASK instruction, and an agent can rationalise it into consent it
+          // never granted. Say so at the exact moment the agent reads the ledger.
+          console.log(`  \u21b3 batch ${next} is NOT approved \u2014 the previous session ended at a checkpoint.`);
+          console.log(`     The human has NOT been shown batch ${last.batch}'s results in THIS session, and the`);
+          console.log(`     instruction that started this session is NOT consent for batch ${next}: it says what`);
+          console.log(`     to do, not that the previous batch was reviewed. Show them batch ${last.batch}'s gate`);
+          console.log(`     verdicts and Playwright result, ask, and wait for an answer to THAT question.`);
+        }
       }
       console.log("");
     } catch (e) { console.log(`(could not read ledger: ${e.message})`); }
@@ -611,24 +619,25 @@ function report() {
   const totalCycles = [...groups.values()].reduce((a, g) => a + g.length, 0);
   const cell = (s) => s ? `${s.status === "ok" ? "✅" : "❌"} ${s.seconds || "?"}s` : "—";
   const outOf = (c) => c.playwright && c.playwright.passed !== undefined ? (c.playwright.failed ? `${c.playwright.failed} failing` : `${c.playwright.passed}/${c.playwright.passed} passing`) : "";
+  const RE = cycleReasonLookup(notes, totalCycles);
   if (totalCycles) {
     if (groups.size > 1) {
       const retried = [...groups.values()].filter(g => g.length > 1).length;
       L.push(`${groups.size} batch(es); ${retried} needed more than one cycle. A single cycle means the batch passed first time.\n`);
       L.push(`| Batch | Cycles | gate | bddgen | tsc | playwright | Outcome |`); L.push(`|---|---|---|---|---|---|---|`);
-      let n = 0;
       for (const [key, g] of groups) g.forEach((c, i) => {
-        const reason = esc((notes.cycleReasons && notes.cycleReasons[n++]) || "");
+        const reason = esc(RE.get(key, i + 1) || "");
         L.push(`| ${key} | ${i + 1}/${g.length} | ${cell(c.gate)} | ${cell(c.bddgen)} | ${cell(c.tsc)} | ${cell(c.playwright)} | ${[outOf(c), reason].filter(Boolean).join(" — ") || "—"} |`);
       });
     } else {
       L.push(`| Cycle | gate | bddgen | tsc | playwright | Outcome |`); L.push(`|---|---|---|---|---|---|`);
       [...groups.values()][0].forEach((c, i) => {
-        const reason = esc((notes.cycleReasons && notes.cycleReasons[i]) || "");
+        const reason = esc(RE.get("\u2014", i + 1) || "");
         L.push(`| ${i + 1} | ${cell(c.gate)} | ${cell(c.bddgen)} | ${cell(c.tsc)} | ${cell(c.playwright)} | ${[outOf(c), reason].filter(Boolean).join(" — ") || "—"} |`);
       });
     }
   } else L.push(`(single cycle — no fix-loop recorded)`);
+  if (RE.note) L.push(`\n_${esc(RE.note)}_`);
   L.push("\n---\n");
 
   L.push(`## 7. Findings about the customer's system\n`);

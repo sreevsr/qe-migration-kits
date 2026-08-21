@@ -202,6 +202,15 @@ If the reply is anything other than a clear yes — a question, a concern, "hold
 **not** consent. Answer them and ask again. If they decline, stop and say the engagement is paused
 at batch `<next>`; the ledger keeps the resume point.
 
+**A TASK INSTRUCTION IS NEVER CONSENT — including the one that starts a session.** If you resume an
+engagement and `status` shows an outstanding checkpoint, the human's opening line ("migrate this
+suite in batches of N", "carry on", "finish it") tells you WHAT TO DO. It does not tell you that
+they reviewed the previous batch, because they have not seen it in this session. Consent is an
+answer to the question you asked, and you have not asked it yet. So: show them the previous batch's
+gate verdicts and Playwright result **from the ledger**, ask, end your turn, and only then record
+their reply. Recording an opening instruction as `--relayed` manufactures consent out of a sentence
+that was never about consent.
+
 The human may also run these themselves in a terminal, without `--relayed`. Both are consent; the
 ledger and the run report record **which**, because a relayed approval is the human's decision *as
 reported by you*, and the orchestrator cannot independently witness it. Recording a relay that did
@@ -237,6 +246,12 @@ sources, `setup` rebuilds it. When that rebuild cannot run — on a corporate ne
 always Maven Central behind a TLS-inspecting proxy — the existing jar is used and the step is
 recorded as `using cached extractor`, not `FAILED`. The run is valid; say so if asked. Only a
 MISSING jar with a failed build is fatal, because there is nothing to fall back on.
+
+**`work/notes.json` survives across sessions — ADD to it, never rewrite it.** A resumed session that
+rewrites the file drops earlier batches' notes. Key `cycleReasons` by batch and cycle (`"3.1"`,
+`"3.2"`) rather than using a flat array: the report matches keys exactly, and a flat array whose
+length does not match the number of cycles is DISCARDED rather than guessed at, so notes silently
+vanish from the report.
 
 **The ledger.** `migration-ledger.json` in `<WORK>` is the cross-batch record: which features and
 which step-def METHODS went in which batch, prepared and validated timestamps, gate + playwright per

@@ -137,3 +137,31 @@ export function cyclesByBatch(rep) {
   if (seen && cur.__key !== undefined) groups.get(cur.__key).push(cur);
   return groups;
 }
+
+/**
+ * Which note explains a given cycle? Previously the report walked `notes.cycleReasons` POSITIONALLY
+ * across every batch (`reasons[n++]`). That is only correct when the array holds exactly one entry
+ * per cycle, in order — and it does not, because notes.json is rewritten by the agent each session,
+ * so a resumed engagement ends up with (say) two reasons describing batch 3 while the report has
+ * four cycle rows. The result was a real hand-off document telling the reader that batch 1 had a
+ * Playwright failure it never had. Mis-attribution is worse than no attribution.
+ *
+ * So: a KEYED object ("3.1", "3.2", or just "3") is looked up exactly. A flat array is used ONLY
+ * when its length matches the total cycle count; otherwise every reason is dropped and the caller
+ * says why. Never guess which cycle a note belongs to.
+ */
+export function cycleReasonLookup(notes, totalCycles) {
+  const cr = notes && notes.cycleReasons;
+  if (!cr) return { get: () => "", note: null };
+  if (!Array.isArray(cr) && typeof cr === "object") {
+    return { get: (batch, cycle) => cr[`${batch}.${cycle}`] ?? cr[String(batch)] ?? "", note: null };
+  }
+  if (Array.isArray(cr) && cr.length === totalCycles) {
+    let i = 0;
+    return { get: () => cr[i++] ?? "", note: null };
+  }
+  return {
+    get: () => "",
+    note: `${Array.isArray(cr) ? cr.length : 0} cycle note(s) were recorded but this run has ${totalCycles} cycle(s), so they cannot be matched to a cycle without guessing and are omitted here. Key them by batch and cycle (e.g. "3.1") in work/notes.json to have them appear.`,
+  };
+}

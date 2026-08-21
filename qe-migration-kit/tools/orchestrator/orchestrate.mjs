@@ -22,7 +22,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 // Shared with the BDD orchestrator — one implementation of the batch stop and the resume point.
-import { runMetrics, timelineLines, cyclesByBatch } from "./run-metrics.mjs";
+import { runMetrics, timelineLines, cyclesByBatch, cycleReasonLookup } from "./run-metrics.mjs";
 import { extractorJarState, mavenFailureDiagnosis, supersededSteps } from "./extractor-jar.mjs";
 import { admitBatch, grantApproval, stampLedgerApproval, readApproval, describeApproval, ledgerState, covers, requireLedger } from "./batch-admission.mjs";
 import { createRequire } from "module";
@@ -441,8 +441,16 @@ function status() {
         else console.log(`\nAll ${last.total_batches} batch(es) validated. Nothing to resume.`);
         const appr = readApproval(OUT);
         console.log(`Approval on file: ${describeApproval(appr)}`);
-        if (next <= last.total_batches && next > 1 && !covers(appr, next))
-          console.log(`  \u21b3 batch ${next} is NOT approved. A human must run:  approve --batch ${next} --next 1`);
+        if (next <= last.total_batches && next > 1 && !covers(appr, next)) {
+          // The nudge exists because a resumed session's opening instruction ("migrate this suite in
+          // batches of N") is a TASK instruction, and an agent can rationalise it into consent it
+          // never granted. Say so at the exact moment the agent reads the ledger.
+          console.log(`  \u21b3 batch ${next} is NOT approved \u2014 the previous session ended at a checkpoint.`);
+          console.log(`     The human has NOT been shown batch ${last.batch}'s results in THIS session, and the`);
+          console.log(`     instruction that started this session is NOT consent for batch ${next}: it says what`);
+          console.log(`     to do, not that the previous batch was reviewed. Show them batch ${last.batch}'s gate`);
+          console.log(`     verdicts and Playwright result, ask, and wait for an answer to THAT question.`);
+        }
       }
       console.log("");
     } catch (e) { console.log(`(could not read ledger: ${e.message})`); }
@@ -607,27 +615,28 @@ function report() {
   // not a fix loop. Concatenating batches (the old behaviour) made a 67-batch run read as 67 retries.
   const groups = cyclesByBatch(rep);
   const totalCycles = [...groups.values()].reduce((a, g) => a + g.length, 0);
+  const RE = cycleReasonLookup(notes, totalCycles);
   if (totalCycles) {
     const cell = (s) => s ? `${s.status === "ok" ? "✅" : "❌"} ${s.seconds || "?"}s` : "—";
     const retried = [...groups.entries()].filter(([, g]) => g.length > 1);
     if (groups.size > 1) {
       L.push(`${groups.size} batch(es); ${retried.length} needed more than one cycle. A single cycle means the batch passed first time.\n`);
       L.push(`| Batch | Cycles | gate | tsc | playwright | Outcome |`); L.push(`|---|---|---|---|---|---|`);
-      let n = 0;
       for (const [key, g] of groups) g.forEach((c, i) => {
         const pwOut = c.playwright && c.playwright.passed !== undefined ? (c.playwright.failed ? `${c.playwright.failed} failing` : `${c.playwright.passed}/${c.playwright.passed} passing`) : "";
-        const reason = esc((notes.cycleReasons && notes.cycleReasons[n++]) || "");
+        const reason = esc(RE.get(key, i + 1) || "");
         L.push(`| ${key} | ${i + 1}/${g.length} | ${cell(c.gate)} | ${cell(c.tsc)} | ${cell(c.playwright)} | ${[pwOut, reason].filter(Boolean).join(" — ") || "—"} |`);
       });
     } else {
       L.push(`| Cycle | gate | tsc | playwright | Outcome |`); L.push(`|---|---|---|---|---|`);
       [...groups.values()][0].forEach((c, i) => {
         const pwOut = c.playwright && c.playwright.passed !== undefined ? (c.playwright.failed ? `${c.playwright.failed} failing` : `${c.playwright.passed}/${c.playwright.passed} passing`) : "";
-        const reason = esc((notes.cycleReasons && notes.cycleReasons[i]) || "");
+        const reason = esc(RE.get("\u2014", i + 1) || "");
         L.push(`| ${i + 1} | ${cell(c.gate)} | ${cell(c.tsc)} | ${cell(c.playwright)} | ${[pwOut, reason].filter(Boolean).join(" — ") || "—"} |`);
       });
     }
   } else L.push(`(single cycle — no fix-loop recorded)`);
+  if (RE.note) L.push(`\n_${esc(RE.note)}_`);
   L.push("\n---\n");
 
   L.push(`## 7. Findings about the customer's system\n`);
